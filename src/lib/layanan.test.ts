@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { terbilang } from './format';
 import {
   hitungNeraca, jurnalDariLedger, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
-  realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
+  realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
 } from './keuangan';
 import * as L from './layanan';
 import { taCol, type Ctx } from './paths';
@@ -277,11 +277,43 @@ describe('Pagu indikatif, RKP, dan APBDes (F-09)', () => {
     await expect(L.postingApbdes(s, awalTahun, [], true)).rejects.toThrow(/tidak ada di RKP/);
     const keg = [...new Set((await store.list<RincianAnggaran>(taCol(ctx, 'rincian'))).filter((r) => r.kdKeg).map((r) => r.kdKeg!))];
     await store.write(keg.map((k) => ({ type: 'set' as const, path: `${taCol(ctx, 'rkp')}/${k}`, data: { jenis: 'KEGIATAN', kdKeg: k, uraian: k, biaya: 1 } })));
+    await expect(L.postingApbdes(s, awalTahun, [], true)).rejects.toThrow(/Pengeluaran pembiayaan 6\.2\.2\.01/);
+    await store.set(`${taCol(ctx, 'rkp')}/pby`, { jenis: 'PEMBIAYAAN', kdRek: '6.2.2', uraian: 'Penyertaan modal', biaya: 1 });
     await store.set(`${taCol(ctx, 'paguIndikatif')}/DDS`, { sumberDana: 'DDS', nilai: 100 });
     await expect(L.postingApbdes(s, awalTahun, [], true)).rejects.toThrow(/melebihi pagu/);
     await store.set(`${taCol(ctx, 'paguIndikatif')}/DDS`, { sumberDana: 'DDS', nilai: 800_000_000 });
     const r = await L.postingApbdes(s, awalTahun, [], true);
     expect(r.posting.no).toBe(1);
+  });
+
+  it('pembiayaan RKP ditarik ke rincian anggaran dan diperiksa saat posting', async () => {
+    const rkp = [
+      { id: 'a', jenis: 'PEMBIAYAAN' as const, kdRek: '6.2.2', sumberDana: 'DDS', uraian: 'Penyertaan modal BUMDes', volume: '1 paket', biaya: 50_000_000 },
+      { id: 'b', jenis: 'PEMBIAYAAN' as const, kdRek: '6.2.2', sumberDana: 'DDS', uraian: 'Tambahan modal unit air', biaya: 10_000_000 },
+      { id: 'c', jenis: 'PEMBIAYAAN' as const, kdRek: '6.2.1', uraian: 'Dana cadangan', biaya: 5_000_000 },
+      { id: 'd', jenis: 'KEGIATAN' as const, kdKeg: '1.1.01', uraian: 'x', biaya: 1 },
+    ];
+    const h = rincianDariRkpPembiayaan(rkp, []);
+    expect(h.baru).toHaveLength(1);
+    expect(h.baru[0]).toMatchObject({ kelompok: 'PEMBIAYAAN2', kdRek: '6.2.2', sumberDana: 'DDS', nilai: 60_000_000 });
+    expect(h.baru[0].rab.map((x) => x.satuan)).toEqual(['1 paket', 'Paket']);
+    expect(h.baru[0].rak.reduce((t, x) => t + x, 0)).toBe(60_000_000);
+    expect(h.dilewati).toEqual([{ uraian: 'Dana cadangan', alasan: 'sumber dana belum diisi' }]);
+    expect(rincianDariRkpPembiayaan(rkp, [{ kdRek: '6.2.2', sumberDana: 'DDS' }]).baru).toEqual([]);
+
+    // Lewat layanan: tidak menggandakan bila dipanggil dua kali.
+    await store.write(rkp.map(({ id, ...r }) => ({ type: 'set' as const, path: `${taCol(ctx, 'rkp')}/${id}`, data: r })));
+    expect((await L.ambilPembiayaanRkp(s)).dibuat).toBe(1);
+    expect((await L.ambilPembiayaanRkp(s)).dibuat).toBe(0);
+    const p2 = (await store.list<RincianAnggaran>(taCol(ctx, 'rincian'))).filter((r) => r.kelompok === 'PEMBIAYAAN2');
+    expect(p2.map((r) => [r.kdRek, r.nilai])).toEqual([['6.2.2', 60_000_000]]);
+
+    // Pengeluaran pembiayaan di luar RKP terdeteksi.
+    const m = validasiPerencanaan([{ kelompok: 'PEMBIAYAAN2', kdRek: '6.2.3', sumberDana: 'DDS', nilai: 1 }], rkp, [], false);
+    expect(m).toEqual([{ level: 'warning', pesan: 'Pengeluaran pembiayaan 6.2.3 tidak ada di RKP Desa tahun ini.' }]);
+    expect(validasiPerencanaan([{ kelompok: 'PEMBIAYAAN2', kdRek: '6.2.2.01', sumberDana: 'DDS', nilai: 1 }], rkp, [], true)).toEqual([]);
+    expect(validasiPerencanaan([{ kelompok: 'PEMBIAYAAN2', kdRek: '6.2.20', sumberDana: 'DDS', nilai: 1 }], rkp, [], true)).toHaveLength(1);
+    expect(validasiPerencanaan([{ kelompok: 'PEMBIAYAAN2', kdRek: '6.2.2', sumberDana: 'DDS', nilai: 1 }], rkp, [], true)).toEqual([]);
   });
 });
 

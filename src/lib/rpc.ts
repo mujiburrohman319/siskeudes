@@ -32,6 +32,7 @@ const a3 = <F>(a: Args) => a[2] as P3<F>;
 export const DAFTAR_AKSI = {
   simpanRincian: { izin: 'tulis', jalankan: (s, a) => L.simpanRincian(s, a1<typeof L.simpanRincian>(a)) },
   simpanRak: { izin: 'tulis', jalankan: (s, a) => L.simpanRak(s, a1<typeof L.simpanRak>(a), a2<typeof L.simpanRak>(a)) },
+  ambilPembiayaanRkp: { izin: 'tulis', jalankan: (s) => L.ambilPembiayaanRkp(s) },
   buatSilpaOtomatis: { izin: 'tulis', jalankan: (s, a) => L.buatSilpaOtomatis(s, a1<typeof L.buatSilpaOtomatis>(a)) },
   // Kegiatan wajib diambil dari konfigurasi kabupaten, bukan dari klien.
   postingApbdes: { izin: 'tulis', jalankan: (s, a, k) => L.postingApbdes(s, a1<typeof L.postingApbdes>(a), k.kegiatanWajib ?? [], !!k.kontrolRkp) },

@@ -463,8 +463,8 @@ export function saldoPembiayaan(ledger: Ledger[], awal: SaldoAwal | null) {
  * `kontrol` = error (menolak posting), selain itu peringatan.
  */
 export function validasiPerencanaan(
-  rincian: Pick<RincianAnggaran, 'kelompok' | 'kdKeg' | 'sumberDana' | 'nilai'>[],
-  rkp: Pick<RkpKegiatan, 'jenis' | 'kdKeg'>[],
+  rincian: (Pick<RincianAnggaran, 'kelompok' | 'kdKeg' | 'sumberDana' | 'nilai'> & { kdRek?: string })[],
+  rkp: (Pick<RkpKegiatan, 'jenis' | 'kdKeg'> & { kdRek?: string })[],
   pagu: PaguIndikatif[],
   kontrol: boolean,
 ): MasalahPosting[] {
@@ -474,12 +474,45 @@ export function validasiPerencanaan(
     const diRkp = new Set(rkp.filter((r) => r.jenis === 'KEGIATAN' && r.kdKeg).map((r) => r.kdKeg));
     const luar = [...new Set(rincian.filter((r) => r.kelompok === 'BELANJA' && r.nilai > 0 && r.kdKeg && !diRkp.has(r.kdKeg)).map((r) => r.kdKeg!))].sort(cmpKode);
     if (luar.length) out.push({ level, pesan: `Kegiatan ${luar.join(', ')} tidak ada di RKP Desa tahun ini.` });
+    // Pengeluaran pembiayaan (penyertaan modal, pembentukan dana cadangan) juga direncanakan di RKP.
+    // Rekening RKP boleh lebih umum: RKP 6.2.2 mencakup rincian 6.2.2.01.
+    const pembRkp = rkp.filter((r) => r.jenis === 'PEMBIAYAAN' && r.kdRek).map((r) => r.kdRek!);
+    const tercakup = (kd: string) => pembRkp.some((p) => kd === p || kd.startsWith(`${p}.`));
+    const luarP = [...new Set(rincian.filter((r) => r.kelompok === 'PEMBIAYAAN2' && r.nilai > 0 && r.kdRek && !tercakup(r.kdRek)).map((r) => r.kdRek!))].sort(cmpKode);
+    if (luarP.length) out.push({ level, pesan: `Pengeluaran pembiayaan ${luarP.join(', ')} tidak ada di RKP Desa tahun ini.` });
   }
   for (const p of pagu) {
     const pend = sum(rincian.filter((r) => r.kelompok === 'PENDAPATAN' && r.sumberDana === p.sumberDana), (r) => r.nilai);
     if (pend > p.nilai) out.push({ level, pesan: `Pendapatan ${p.sumberDana} ${pend.toLocaleString('id-ID')} melebihi pagu indikatif ${p.nilai.toLocaleString('id-ID')}.` });
   }
   return out;
+}
+
+/**
+ * Rincian anggaran pembiayaan yang ditarik dari baris RKP berjenis PEMBIAYAAN. Baris dengan rekening +
+ * sumber dana sama digabung menjadi satu rincian (satu baris RAB per baris RKP). Kombinasi yang sudah ada
+ * di rincian dilewati; baris tanpa rekening 6.x atau tanpa sumber dana dikembalikan sebagai `dilewati`.
+ */
+export function rincianDariRkpPembiayaan(
+  rkp: Pick<RkpKegiatan, 'id' | 'jenis' | 'kdRek' | 'sumberDana' | 'uraian' | 'volume' | 'biaya'>[],
+  rincian: Pick<RincianAnggaran, 'kdRek' | 'sumberDana'>[],
+) {
+  const ada = new Set(rincian.map((r) => `${r.kdRek}|${r.sumberDana}`));
+  const baru = new Map<string, Omit<RincianAnggaran, 'id'>>();
+  const dilewati: { uraian: string; alasan: string }[] = [];
+  for (const r of rkp.filter((x) => x.jenis === 'PEMBIAYAAN')) {
+    const kelompok = r.kdRek?.startsWith('6.1') ? 'PEMBIAYAAN1' : r.kdRek?.startsWith('6.2') ? 'PEMBIAYAAN2' : null;
+    if (!kelompok) { dilewati.push({ uraian: r.uraian, alasan: 'kode rekening pembiayaan (6.1/6.2) belum diisi' }); continue; }
+    if (!r.sumberDana) { dilewati.push({ uraian: r.uraian, alasan: 'sumber dana belum diisi' }); continue; }
+    const k = `${r.kdRek}|${r.sumberDana}`;
+    if (ada.has(k)) continue;
+    const harga = Math.max(0, Math.round(r.biaya ?? 0));
+    const x = baru.get(k) ?? { kelompok, kdRek: r.kdRek!, sumberDana: r.sumberDana, rab: [], nilai: 0, rak: [] };
+    x.rab.push({ uraian: r.uraian, volume: 1, satuan: r.volume || 'Paket', harga });
+    x.nilai += harga;
+    baru.set(k, x);
+  }
+  return { baru: [...baru.values()].map((x) => ({ ...x, rak: bagiRata(x.nilai) })), dilewati };
 }
 
 /** RKP per sumber dana dibanding pagu indikatif (untuk layar RKP dan laporan pagu). */

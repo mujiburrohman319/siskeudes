@@ -6,7 +6,7 @@ import { bulanDari, padNo, sekarangISO, sum, uid } from './format';
 import {
   adalahDanaDesa, REK_PEMBIAYAAN, saldoPembiayaan, barisJurnalPenutup, cekPeriodeTerbuka, hitungNeraca, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab,
   petaAnggaran, postingTerakhir, realisasiPerKey, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya, silpaPerSumberDana, sisaPagu,
-  totalAnggaran, validasiPerencanaan, validasiPosting,
+  totalAnggaran, rincianDariRkpPembiayaan, validasiPerencanaan, validasiPosting,
 } from './keuangan';
 import { KOLEKSI_TA, P, taCol, taDoc, type Ctx, type TaCol } from './paths';
 import { KD_SILPA, REK_SWADAYA, SD_DANA_DESA } from './referensi';
@@ -128,6 +128,14 @@ export async function buatSilpaOtomatis(s: Sesi, sumberDana: string[]): Promise<
   }
   if (ops.length) await s.store.write(ops);
   return ops.length;
+}
+
+/** Tarik baris RKP berjenis PEMBIAYAAN menjadi rincian anggaran pembiayaan (6.1/6.2). */
+export async function ambilPembiayaanRkp(s: Sesi): Promise<{ dibuat: number; dilewati: { uraian: string; alasan: string }[] }> {
+  await cekBelumTutupBuku(s);
+  const { baru, dilewati } = rincianDariRkpPembiayaan(await list<RkpKegiatan>(s, 'rkp'), await list<RincianAnggaran>(s, 'rincian'));
+  if (baru.length) await s.store.write(baru.map((r) => ({ type: 'set' as const, path: taDoc(s.ctx, 'rincian', uid('r')), data: r })));
+  return { dibuat: baru.length, dilewati };
 }
 
 export async function postingApbdes(

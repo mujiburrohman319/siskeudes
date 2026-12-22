@@ -7,12 +7,13 @@ import { Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import * as L from '../../lib/aksi';
 import { BULAN, tglID } from '../../lib/format';
+import { DateInput } from '../../components/Input';
 import { useCol } from '../../lib/hooks';
-import { gabungRingkasan, persen, type AR, type RingkasanRealisasi } from '../../lib/keuangan';
-import { P } from '../../lib/paths';
+import { gabungRingkasan, persen, ringkasanPadaTanggal, type AR, type RingkasanRealisasi } from '../../lib/keuangan';
+import { P, taCol, taDoc } from '../../lib/paths';
 import { ROLE_ADMIN } from '../../lib/peran';
 import { store } from '../../lib/store';
-import type { Desa, Monitoring } from '../../lib/types';
+import type { Desa, Ledger, Monitoring, Posting, SaldoAwal } from '../../lib/types';
 
 const warna = (p: number) => (p >= 75 ? '#16a34a' : p >= 40 ? '#d97706' : '#dc2626');
 const Serapan = ({ x }: { x: AR }) => <Progress percent={persen(x)} size="small" strokeColor={warna(persen(x))} format={(p) => `${p}%`} style={{ minWidth: 120, margin: 0 }} />;
@@ -47,13 +48,16 @@ export default function Konsolidasi() {
   const { data } = useCol<Monitoring>(pemda ? P.monitoring(pemda.id) : null);
   const [kec, setKec] = useState<string | undefined>();
   const [proses, setProses] = useState<string | null>(null);
+  // Per tanggal (2.0.9.1): dihitung langsung dari posting & ledger tiap desa, bukan dari ringkasan tersimpan.
+  const [tgl, setTgl] = useState<string | undefined>();
+  const [perTgl, setPerTgl] = useState<{ tgl: string; data: Map<string, RingkasanRealisasi> } | null>(null);
   const kecMap = useMemo(() => new Map(kecamatan.map((k) => [k.id, k.nama])), [kecamatan]);
   const sdMap = useMemo(() => new Map(sumberDana.map((s) => [s.kode, s.nama])), [sumberDana]);
 
   const rows: BarisDesa[] = useMemo(() => desaList.filter((d) => !kec || d.kecId === kec).map((d) => {
     const m = data.find((x) => x.id === `${ta}_${d.id}`);
-    return { desa: d, kec: kecMap.get(d.kecId), m, r: m?.ringkasan };
-  }), [desaList, data, ta, kec, kecMap]);
+    return { desa: d, kec: kecMap.get(d.kecId), m, r: perTgl ? perTgl.data.get(d.id) : m?.ringkasan };
+  }), [desaList, data, ta, kec, kecMap, perTgl]);
   const ada = rows.filter((x) => x.r).map((x) => x.r!);
   const g = useMemo(() => gabungRingkasan(ada), [ada]); // eslint-disable-line react-hooks/exhaustive-deps
   const bolehHitung = !!profile && ROLE_ADMIN.includes(profile.role);
@@ -68,6 +72,25 @@ export default function Konsolidasi() {
     setProses(null);
     if (gagal) throw new Error(`${gagal} desa gagal dihitung ulang.`);
   }, 'Ringkasan semua desa diperbarui');
+
+  const hitungTanggal = (t: string | undefined) => aksi(async () => {
+    setTgl(t);
+    if (!t || !pemda) { setPerTgl(null); return; }
+    if (!t.startsWith(String(ta))) throw new Error(`Tanggal harus di Tahun Anggaran ${ta}.`);
+    const hasil = new Map<string, RingkasanRealisasi>();
+    let gagal = 0;
+    for (const [i, x] of rows.entries()) {
+      setProses(`${i + 1}/${rows.length} ${x.desa.nama}`);
+      try {
+        const c = { pemdaId: pemda.id, desaId: x.desa.id, ta };
+        const [pst, led, awal] = await Promise.all([store.list<Posting>(taCol(c, 'posting')), store.list<Ledger>(taCol(c, 'ledger')), store.get<SaldoAwal>(taDoc(c, 'saldoAwal', 'main'))]);
+        if (pst.length || led.length) hasil.set(x.desa.id, ringkasanPadaTanggal(pst, led, awal, ta, t));
+      } catch { gagal++; }
+    }
+    setProses(null);
+    setPerTgl({ tgl: t, data: hasil });
+    if (gagal) throw new Error(`${gagal} desa gagal dibaca.`);
+  });
 
   const tabelLra = [
     { k: 'Pendapatan', x: g.kelompok.PENDAPATAN, tebal: true },
@@ -85,7 +108,8 @@ export default function Konsolidasi() {
   return (
     <Card title={`Konsolidasi Realisasi Desa — TA ${ta}`} extra={
       <Space wrap>
-        <Select allowClear placeholder="Semua kecamatan" style={{ width: 220 }} value={kec} onChange={setKec} options={kecamatan.map((k) => ({ value: k.id, label: k.nama }))} />
+        <Select allowClear placeholder="Semua kecamatan" style={{ width: 220 }} value={kec} onChange={(v) => { setKec(v); setPerTgl(null); setTgl(undefined); }} options={kecamatan.map((k) => ({ value: k.id, label: k.nama }))} />
+        <span style={{ width: 170, display: 'inline-block' }}><DateInput value={tgl} onChange={(v) => { void hitungTanggal(v || undefined); }} placeholder="Per tanggal (terkini)" /></span>
         {bolehHitung && <Button icon={<ReloadOutlined />} loading={!!proses} onClick={hitungUlang}>{proses ? `Menghitung ${proses}` : 'Hitung ulang'}</Button>}
         <Button icon={<FileExcelOutlined />} disabled={!rows.length} onClick={() => aksi(() => unduhExcel(rows, ta))}>Excel</Button>
       </Space>
@@ -94,7 +118,8 @@ export default function Konsolidasi() {
         Angka per desa memuat seluruh transaksi yang tercatat dan diperbarui otomatis saat posting APBDes, penutupan kas bulanan, dan tutup buku.
         {bolehHitung && ' Tombol "Hitung ulang" menghitung ulang semua desa yang tampil dari data terkini.'}
       </Typography.Paragraph>
-      {ada.length < rows.length && <Alert type="info" showIcon style={{ marginBottom: 12 }} message={`${rows.length - ada.length} dari ${rows.length} desa belum memiliki ringkasan (belum posting/tutup kas sejak fitur ini aktif).`} />}
+      {perTgl && <Alert type="success" showIcon style={{ marginBottom: 12 }} message={`Posisi per ${tglID(perTgl.tgl)}: anggaran dari posting APBDes terakhir yang berlaku pada tanggal itu, realisasi dan saldo kas dari transaksi s.d. tanggal itu.`} />}
+      {ada.length < rows.length && <Alert type="info" showIcon style={{ marginBottom: 12 }} message={perTgl ? `${rows.length - ada.length} dari ${rows.length} desa belum memiliki posting atau transaksi.` : `${rows.length - ada.length} dari ${rows.length} desa belum memiliki ringkasan (belum posting/tutup kas sejak fitur ini aktif).`} />}
       <Row gutter={16} style={{ marginBottom: 16 }}>
         <Col xs={12} md={6}><Statistic title="Desa dengan data" value={`${ada.length}/${rows.length}`} /></Col>
         <Col xs={12} md={6}><Statistic title="Serapan pendapatan" value={persen(g.kelompok.PENDAPATAN)} suffix="%" /></Col>

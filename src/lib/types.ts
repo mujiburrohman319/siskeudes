@@ -360,6 +360,8 @@ export interface Spp {
   nonKas?: boolean;
   /** SPP ber-Daftar Nominatif: bukti dibentuk dari daftar penerima (siltap, tunjangan, honor). */
   dn?: boolean;
+  /** Rincian kuitansi DN yang dihapus setelah SPP final karena tidak direalisasikan (jejak, tidak dihitung). */
+  buktiBatal?: (BuktiPengeluaran & { dibatalkan: { tgl: string; oleh: string; alasan: string } })[];
   verifikasi?: JejakStatus;
   persetujuan?: JejakStatus;
   pencairan?: JejakStatus & { noBukti: string };

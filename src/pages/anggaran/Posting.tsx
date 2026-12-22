@@ -1,5 +1,6 @@
 import { Alert, Button, Card, Col, Form, Input, Popconfirm, Row, Select, Table, Tag, Typography } from 'antd';
 import { useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DateInput, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { hariIni, tglID } from '../../lib/format';
@@ -13,6 +14,7 @@ const JENIS: Record<JenisPosting, string> = { AWAL: 'Awal Tahun (Perdes APBDes)'
 export default function Posting() {
   const { sesi, konfig, kegiatanMap, hak, readOnly } = useApp();
   const aksi = useAksi();
+  const nav = useNavigate();
   const [form] = Form.useForm();
   const { data: rincian } = useTa<RincianAnggaran>('rincian');
   const { data: rkp } = useTa<RkpKegiatan>('rkp');
@@ -39,6 +41,7 @@ export default function Posting() {
           <Card title="Posting APBDes">
             <Typography.Paragraph type="secondary">Posting mengunci salinan anggaran sebagai dasar pelaksanaan (SPP, pencairan, laporan). Perubahan berikutnya dilakukan lewat Pergeseran atau Perubahan.</Typography.Paragraph>
             {masalah.map((m, i) => <Alert key={i} style={{ marginBottom: 6 }} type={m.level} showIcon message={m.pesan} />)}
+            {masalah.some((m) => m.pesan.startsWith('RAK ') || m.pesan.includes('Cek RAB vs RAK')) && <Button style={{ marginBottom: 6 }} onClick={() => nav('/anggaran/rak?cek=1')}>Buka Cek RAB vs RAK</Button>}
             {!masalah.length && <Alert style={{ marginBottom: 6 }} type="success" showIcon message="Rancangan anggaran siap diposting." />}
             <Form form={form} layout="vertical" disabled={ro} onFinish={kirim} initialValues={{ jenis: posting ? 'PERGESERAN' : 'AWAL', tgl: hariIni() }} style={{ marginTop: 12 }}>
               <Row gutter={12}>

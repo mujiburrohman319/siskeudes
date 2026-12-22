@@ -5,8 +5,8 @@ import { BuktiEditor, type RekPilihan } from '../../components/BuktiEditor';
 import DnModal from '../../components/DnModal';
 import { DateInput, KasSelect, MoneyInput, StatusTag, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
-import { hariIni, sum, tglID } from '../../lib/format';
-import { cmpKode, keyRinci, komitmenSpp, sisaPagu } from '../../lib/keuangan';
+import { BULAN, bulanDari, hariIni, sum, tglID } from '../../lib/format';
+import { cmpKode, keyRinci, komitmenSpp, nomorUrutSpp, sisaPagu } from '../../lib/keuangan';
 import * as L from '../../lib/aksi';
 import { cetakLaporan } from '../../lib/laporan/cetak';
 import { Link } from 'react-router-dom';
@@ -157,15 +157,36 @@ export default function SppPage() {
   const [tolak, setTolak] = useState<{ spp: Spp; tahap: 'verifikasi' | 'setujui' } | null>(null);
   const [catatan, setCatatan] = useState('');
   const [filter, setFilter] = useState<StatusSpp | 'SEMUA'>('SEMUA');
+  // Pencarian & penyaringan (2.0.9.1: sort, search, filter di Pencairan SPP dan SPJ Kegiatan).
+  const [tampil, setTampil] = useState<'SEMUA' | 'PROSES' | 'PENCAIRAN' | 'SPJ'>('SEMUA');
+  const [cari, setCari] = useState('');
+  const [fJenis, setFJenis] = useState<JenisSpp | undefined>();
+  const [fBulan, setFBulan] = useState<number | undefined>();
+  const [pilih, setPilih] = useState<string[]>([]);
+  const [hapusDn, setHapusDn] = useState<{ spp: Spp; bukti: BuktiPengeluaran } | null>(null);
+  const [alasan, setAlasan] = useState('');
   const ro = readOnly;
 
-  const rows = useMemo(() => [...spps].filter((s) => filter === 'SEMUA' || s.status === filter).sort((a, b) => b.noSpp.localeCompare(a.noSpp)), [spps, filter]);
+  const rows = useMemo(() => {
+    const q = cari.trim().toLowerCase();
+    return [...spps].filter((s) => (filter === 'SEMUA' || s.status === filter)
+      && (tampil === 'SEMUA'
+        || (tampil === 'PROSES' && ['DRAFT', 'DIVERIFIKASI', 'DISETUJUI', 'DITOLAK'].includes(s.status))
+        || (tampil === 'PENCAIRAN' && !!s.pencairan)
+        || (tampil === 'SPJ' && s.jenis === 'PANJAR' && !!s.pencairan))
+      && (!fJenis || s.jenis === fJenis)
+      && (!fBulan || bulanDari(s.pencairan?.tgl ?? s.tgl) === fBulan)
+      && (!q || [s.noSpp, s.uraian, s.kdKeg ?? '', kegiatanMap.get(s.kdKeg ?? '') ?? '', s.pencairan?.noBukti ?? '', ...(s.bukti ?? []).map((b) => `${b.penerima} ${b.noBukti}`)].join(' ').toLowerCase().includes(q)))
+      .sort((a, b) => b.tgl.localeCompare(a.tgl) || nomorUrutSpp(b.noSpp) - nomorUrutSpp(a.noSpp));
+  }, [spps, filter, tampil, fJenis, fBulan, cari, kegiatanMap]);
+  const adaBukti = (s: Spp) => (s.jenis === 'PANJAR' ? s.spj?.bukti ?? [] : s.bukti ?? []).length > 0;
 
   const ubah = (s: Spp | null) => setDraft(s
     ? { id: s.id, tgl: s.tgl, jenis: s.jenis, kdKeg: s.kdKeg, uraian: s.uraian, kas: s.nonKas ? 'NONKAS' : s.kas, dn: s.dn, nilai: Object.fromEntries(s.rincian.map((r) => [`${r.kdRek}|${r.sumberDana}`, r.nilai])), bukti: s.bukti ?? [] }
     : { tgl: hariIni(), jenis: 'DEFINITIF', uraian: '', kas: 'BANK', nilai: {}, bukti: [] });
 
   const cetak = (s: Spp, jenis: string) => aksi(() => cetakLaporan(jenis, { ctx: ctx!, desa: desa!, konfig, sppId: s.id }));
+  const cetakKuitansi = () => aksi(() => cetakLaporan('kuitansi', { ctx: ctx!, desa: desa!, konfig, sppIds: pilih }));
 
   return (
     <Card title="SPP Kegiatan, Pencairan, dan SPJ" extra={
@@ -176,7 +197,16 @@ export default function SppPage() {
     }>
       {!posting && <Alert type="warning" showIcon style={{ marginBottom: 12 }} message="APBDes belum diposting. SPP baru dapat dibuat setelah posting." />}
       <Typography.Paragraph type="secondary">Alur: PKA membuat SPP → Sekretaris Desa memverifikasi → Kepala Desa menyetujui → Kaur Keuangan mencairkan → (panjar) PKA menyampaikan SPJ.</Typography.Paragraph>
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Segmented value={tampil} onChange={(v) => setTampil(v as typeof tampil)} options={[{ value: 'SEMUA', label: 'Semua' }, { value: 'PROSES', label: 'Dalam proses' }, { value: 'PENCAIRAN', label: 'Pencairan' }, { value: 'SPJ', label: 'SPJ panjar' }]} />
+        <Input.Search allowClear placeholder="Cari no. SPP, uraian, kegiatan, penerima" style={{ width: 300 }} value={cari} onChange={(e) => setCari(e.target.value)} />
+        <Select allowClear placeholder="Jenis" style={{ width: 130 }} value={fJenis} onChange={setFJenis} options={(Object.keys(JENIS) as JenisSpp[]).map((k) => ({ value: k, label: JENIS[k] }))} />
+        <Select allowClear placeholder="Bulan" style={{ width: 130 }} value={fBulan} onChange={setFBulan} options={BULAN.map((b, i) => ({ value: i + 1, label: b }))} />
+        {hak('spp', 'cetak') && <Button icon={<PrinterOutlined />} disabled={!pilih.length} onClick={cetakKuitansi}>Cetak kuitansi ({pilih.length} SPP)</Button>}
+        <Typography.Text type="secondary">{rows.length} SPP</Typography.Text>
+      </Space>
       <Table<Spp> size="small" rowKey="id" dataSource={rows} scroll={{ x: 'max-content' }}
+        rowSelection={hak('spp', 'cetak') ? { selectedRowKeys: pilih, onChange: (k) => setPilih(k as string[]), getCheckboxProps: (s) => ({ disabled: !adaBukti(s) }) } : undefined}
         expandable={{
           expandedRowRender: (s) => (
             <Descriptions size="small" column={2} bordered>
@@ -186,17 +216,33 @@ export default function SppPage() {
               <Descriptions.Item label="Pencairan">{s.pencairan ? `${s.pencairan.noBukti}, ${tglID(s.pencairan.tgl)}` : '-'}</Descriptions.Item>
               <Descriptions.Item label="SPJ">{s.spj ? <>{tglID(s.spj.tgl)} — realisasi <Uang v={sum(s.spj.bukti, (b) => b.nilai)} />, sisa <Uang v={s.spj.sisa} /></> : '-'}</Descriptions.Item>
               {s.ditolak && <Descriptions.Item label="Ditolak" span={2}>{s.ditolak.oleh}: {s.ditolak.catatan}</Descriptions.Item>}
+              {s.dn && s.jenis !== 'PANJAR' && (
+                <Descriptions.Item label="Rincian Daftar Nominatif" span={2}>
+                  <Table<BuktiPengeluaran> size="small" rowKey="id" pagination={false} dataSource={s.bukti}
+                    columns={[
+                      { title: 'Penerima', dataIndex: 'penerima' },
+                      { title: 'Uraian', dataIndex: 'uraian' },
+                      { title: 'Rekening', render: (_, b) => `${b.kdRek} (${b.sumberDana})` },
+                      { title: 'Bruto', dataIndex: 'nilai', align: 'right', render: (v: number) => <Uang v={v} /> },
+                      ...(!ro && s.status === 'SELESAI' && bisaSpp('cairkan') ? [{ title: '', key: 'h', render: (_: unknown, b: BuktiPengeluaran) => s.bukti.length > 1 && <Button size="small" danger onClick={() => { setAlasan(''); setHapusDn({ spp: s, bukti: b }); }}>Tidak direalisasikan</Button> }] : []),
+                    ]} />
+                  {!!s.buktiBatal?.length && <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
+                    Dihapus karena tidak direalisasikan: {s.buktiBatal.map((b) => `${b.penerima} (Rp ${b.nilai.toLocaleString('id-ID')}, ${tglID(b.dibatalkan.tgl)}: ${b.dibatalkan.alasan})`).join('; ')}
+                  </Typography.Paragraph>}
+                </Descriptions.Item>
+              )}
             </Descriptions>
           ),
         }}
         columns={[
-          { title: 'No. SPP', dataIndex: 'noSpp', width: 130 },
-          { title: 'Tanggal', dataIndex: 'tgl', width: 95, render: tglID },
+          { title: 'No. SPP', dataIndex: 'noSpp', width: 130, sorter: (a, b) => nomorUrutSpp(a.noSpp) - nomorUrutSpp(b.noSpp) },
+          { title: 'Tanggal', dataIndex: 'tgl', width: 95, render: tglID, sorter: (a, b) => a.tgl.localeCompare(b.tgl) },
+          { title: 'Cair', key: 'cair', width: 95, render: (_, s) => (s.pencairan ? tglID(s.pencairan.tgl) : '-'), sorter: (a, b) => (a.pencairan?.tgl ?? '').localeCompare(b.pencairan?.tgl ?? '') },
           { title: 'Jenis', dataIndex: 'jenis', width: 90, render: (j: JenisSpp, s) => <>{JENIS[j]}{s.nonKas && <Tag color="purple" style={{ marginLeft: 4 }}>Non-kas</Tag>}</> },
           { title: 'Kegiatan', dataIndex: 'kdKeg', render: (k?: string) => (k ? `${k} ${kegiatanMap.get(k) ?? ''}` : 'Pembiayaan') },
           { title: 'Uraian', dataIndex: 'uraian' },
-          { title: 'Nilai', align: 'right', width: 130, render: (_, s) => <Uang v={sum(s.rincian, (r) => r.nilai)} /> },
-          { title: 'Status', dataIndex: 'status', width: 140, render: (v: string, s: Spp) => <><StatusTag s={v} />{temuanSpp.get(s.id) ? <Link to="/pengawasan/temuan"><Tag color="red" style={{ marginTop: 4 }}>{temuanSpp.get(s.id)} temuan</Tag></Link> : null}</> },
+          { title: 'Nilai', align: 'right', width: 130, render: (_, s) => <Uang v={sum(s.rincian, (r) => r.nilai)} />, sorter: (a, b) => sum(a.rincian, (r) => r.nilai) - sum(b.rincian, (r) => r.nilai) },
+          { title: 'Status', dataIndex: 'status', width: 140, sorter: (a, b) => a.status.localeCompare(b.status), render: (v: string, s: Spp) => <><StatusTag s={v} />{temuanSpp.get(s.id) ? <Link to="/pengawasan/temuan"><Tag color="red" style={{ marginTop: 4 }}>{temuanSpp.get(s.id)} temuan</Tag></Link> : null}</> },
           {
             title: 'Aksi', key: 'a', fixed: 'right', width: 260, render: (_, s) => (
               <Space size={4} wrap>
@@ -236,6 +282,11 @@ export default function SppPage() {
         onOk={async () => { const r = await aksi(() => L.cairkanSpp(sesi!, cair!.id, tglCair), 'Dana dicairkan dan dicatat di Buku Kas Umum'); if (r !== undefined) setCair(null); }}>
         <Form layout="vertical"><Form.Item label="Tanggal pencairan"><DateInput value={tglCair} onChange={setTglCair} /></Form.Item></Form>
         {cair && <Typography.Text>Nilai <Uang v={sum(cair.rincian, (r) => r.nilai)} tebal /> {cair.nonKas ? 'dicatat sebagai realisasi belanja swadaya non-kas (kas tidak berubah).' : <>dari kas {cair.kas === 'BANK' ? 'bank' : 'tunai'}; potongan pajak dicatat sebagai pungutan.</>}</Typography.Text>}
+      </Modal>
+      <Modal open={!!hapusDn} title={`Hapus rincian tidak direalisasikan — ${hapusDn?.spp.noSpp ?? ''}`} okText="Hapus rincian" okButtonProps={{ danger: true }} cancelText="Batal" onCancel={() => setHapusDn(null)}
+        onOk={async () => { const r = await aksi(() => L.hapusBuktiDn(sesi!, hapusDn!.spp.id, hapusDn!.bukti.id, alasan), 'Rincian dihapus; kas dan realisasi dikembalikan'); if (r !== undefined) setHapusDn(null); }}>
+        {hapusDn && <Typography.Paragraph>Pembayaran kepada <b>{hapusDn.bukti.penerima}</b> sebesar <Uang v={hapusDn.bukti.nilai} tebal /> dibatalkan: realisasi belanja, pengeluaran kas, dan potongan pajaknya dihapus. SPP tetap berstatus selesai dan rincian ini tetap tercatat sebagai dibatalkan.</Typography.Paragraph>}
+        <Input.TextArea rows={3} placeholder="Alasan (mis. perangkat berhenti, honor tidak dibayarkan)" value={alasan} onChange={(e) => setAlasan(e.target.value)} />
       </Modal>
       <Modal open={!!tolak} title="Tolak SPP" okText="Tolak" okButtonProps={{ danger: true }} cancelText="Batal" onCancel={() => setTolak(null)}
         onOk={async () => {

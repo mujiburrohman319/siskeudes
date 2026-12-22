@@ -2,7 +2,7 @@
 // sehingga halaman UI tetap tipis dan aturan bisa diuji (lihat layanan.test.ts).
 // Saat dipindah ke produksi, fungsi-fungsi ini dapat dijalankan di Cloud Functions (callable)
 // tanpa mengubah logikanya.
-import { bulanDari, padNo, sekarangISO, sum, uid } from './format';
+import { bulanDari, hariIni, padNo, sekarangISO, sum, uid } from './format';
 import {
   adalahDanaDesa, REK_PEMBIAYAAN, saldoPembiayaan, barisJurnalPenutup, cekPeriodeTerbuka, hitungNeraca, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab,
   petaAnggaran, postingTerakhir, realisasiPerKey, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya, silpaPerSumberDana, sisaPagu,
@@ -427,6 +427,40 @@ export async function batalCairSpp(s: Sesi, id: string) {
     ...(d._ledger ?? []).map((l) => ({ type: 'delete' as const, path: taDoc(s.ctx, 'ledger', l) })),
     { type: 'set', path: taDoc(s.ctx, 'spp', id), data: { ...d, status: 'DISETUJUI', pencairan: null, _ledger: [] } },
     auditOp(s, 'BATAL_CAIR_SPP', id, d.noSpp),
+  ]);
+}
+
+/**
+ * Hapus rincian kuitansi Daftar Nominatif yang tidak direalisasikan dari SPP yang sudah final (Siskeudes 2.0.9.1):
+ * ledger belanja + pungutan pajaknya dihapus, rincian SPP dikurangi, bukti dipindah ke `buktiBatal`; status SPP tetap.
+ */
+export async function hapusBuktiDn(s: Sesi, id: string, buktiId: string, alasan: string) {
+  const d = await get<Spp & WithLedger>(s, 'spp', id);
+  if (!d || !d.dn || d.status !== 'SELESAI') throw new Error('Hanya rincian Daftar Nominatif pada SPP yang sudah dicairkan (selesai) yang dapat dihapus.');
+  if (!alasan?.trim()) throw new Error('Alasan penghapusan wajib diisi.');
+  cekPeriodeTerbuka(d.pencairan!.tgl, await penutupan(s), s.ctx.ta);
+  const b = d.bukti.find((x) => x.id === buktiId);
+  if (!b) throw new Error('Rincian kuitansi tidak ditemukan.');
+  if (d.bukti.length < 2) throw new Error('Ini satu-satunya rincian SPP. Batalkan pencairan SPP bila seluruhnya tidak direalisasikan.');
+  const ledger = await list<Ledger>(s, 'ledger');
+  const milik = ledger.filter((l) => l.refType === 'spp' && l.refId === id);
+  const utama = milik.find((l) => l.realisasi === b.nilai && l.keluar === b.nilai && l.kdRek === b.kdRek && l.sumberDana === b.sumberDana && l.uraian === `${b.uraian} (${b.penerima})`);
+  if (!utama) throw new Error('Catatan kas rincian ini tidak ditemukan; rincian tidak dapat dihapus.');
+  const hapus = new Set([utama.id, ...milik.filter((l) => l.id.startsWith(`${utama.id}p`)).map((l) => l.id)]);
+  const sisa = ledger.filter((l) => !hapus.has(l.id));
+  const pajak = saldoPajak(sisa);
+  for (const p of b.pajak ?? []) {
+    if (p.nilai > 0 && pajak[p.jenis] < 0) throw new Error(`Pajak ${p.jenis} atas rincian ini sudah disetor; batalkan penyetorannya dahulu.`);
+  }
+  const rincian = d.rincian.map((r) => (r.kdRek === b.kdRek && r.sumberDana === b.sumberDana ? { ...r, nilai: r.nilai - b.nilai } : r)).filter((r) => r.nilai > 0);
+  const batal = { ...b, dibatalkan: { tgl: hariIni(), oleh: s.oleh, alasan: alasan.trim() } };
+  await s.store.write([
+    ...[...hapus].map((l) => ({ type: 'delete' as const, path: taDoc(s.ctx, 'ledger', l) })),
+    { type: 'set', path: taDoc(s.ctx, 'spp', id), data: {
+      bukti: d.bukti.filter((x) => x.id !== buktiId), rincian, buktiBatal: [...(d.buktiBatal ?? []), batal],
+      _ledger: (d._ledger ?? []).filter((l) => !hapus.has(l)),
+    }, merge: true },
+    auditOp(s, 'HAPUS_BUKTI_DN', id, `${d.noSpp} ${b.penerima} ${b.nilai} — ${alasan.trim()}`),
   ]);
 }
 

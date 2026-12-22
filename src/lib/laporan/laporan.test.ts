@@ -1,3 +1,4 @@
+import { pasanganPerubahan } from '../keuangan';
 import { describe, expect, it } from 'vitest';
 import { isiContohApbdes, konfigurasiDefault, seedDemo, DEMO_PEMDA } from '../seed';
 import { createLocalStore } from '../store/local';
@@ -5,7 +6,7 @@ import type { Ctx } from '../paths';
 import * as L from '../layanan';
 import { hitungNeraca, neracaAwal, surplusKekayaan, totalAnggaran } from '../keuangan';
 import type { Desa, RincianAnggaran, Spp } from '../types';
-import { DAFTAR_LAPORAN, buatLaporan } from './generator';
+import { DAFTAR_LAPORAN, buatLaporan, dasarHukumSpp, nomorPeraturan, pelaksanaKeg } from './generator';
 import type { DataLap } from './data';
 import { definisiPdf } from './pdf';
 
@@ -32,6 +33,45 @@ async function data(): Promise<DataLap> {
 }
 
 describe('laporan', () => {
+  it('kuitansi beberapa SPP sekaligus dalam satu dokumen (F-20)', async () => {
+    const d = await data();
+    const ss = d.spp.filter((x) => x.bukti?.length).slice(0, 3);
+    const l = buatLaporan('kuitansi', d, { sppIds: ss.map((x) => x.id) });
+    expect(l.blok.filter((b) => b.jenis === 'halaman')).toHaveLength(ss.length - 1);
+    expect(l.namaFile).toBe(`Kuitansi_${ss.length}_SPP`);
+  });
+
+  it('RAK Perubahan: semula/menjadi per bulan, baris jumlah kumulatif dari Januari (F-25)', async () => {
+    const d = await data();
+    const pp = pasanganPerubahan(d.postings)!;
+    const l = buatLaporan('rakPerubahan', d, {});
+    const t = l.blok.find((b) => b.jenis === 'tabel' && b.judul === 'Belanja') as { baris: { sel: unknown[] }[] };
+    expect(t.baris).toHaveLength(13);
+    const jml = (rs: typeof pp.semula.rincian) => rs.filter((x) => x.kelompok === 'BELANJA').reduce((a, x) => a + x.rak.reduce((u, v) => u + v, 0), 0);
+    expect(t.baris[12].sel.slice(4)).toEqual([jml(pp.semula.rincian), jml(pp.menjadi.rincian), jml(pp.menjadi.rincian) - jml(pp.semula.rincian)]);
+    // Kumulatif Maret = Januari + Februari + Maret.
+    expect(t.baris[2].sel[5]).toBe([0, 1, 2].reduce((a, i) => a + (t.baris[i].sel[2] as number), 0));
+  });
+
+  it('SPP-1 mengutip Perdes/Perkades yang berlaku pada tanggal SPP dan SPP-2 memuat jabatan pelaksana (F-21, F-22)', async () => {
+    const d = await data();
+    expect(nomorPeraturan('Perdes No. 1 Tahun 2026')).toBe('1 Tahun 2026');
+    expect(nomorPeraturan('Nomor 3 Tahun 2026')).toBe('3 Tahun 2026');
+    const awal = dasarHukumSpp(d, '2026-03-01');
+    expect(awal.perdes).toMatchObject({ no: '1 Tahun 2026', perubahan: false });
+    expect(awal.teks).toMatch(/^Peraturan Desa Nomor 1 Tahun 2026 tanggal 2 Januari 2026 tentang APBDes .* Peraturan Kepala Desa Nomor 1 Tahun 2026 .* Penjabaran APBDes/);
+    const ubah = dasarHukumSpp(d, '2026-10-01');
+    expect(ubah.perdes).toMatchObject({ no: '2 Tahun 2026', tgl: '2026-08-30', perubahan: true });
+    expect(ubah.teks).toMatch(/tentang Perubahan APBDes/);
+    expect(pelaksanaKeg(d, '1.1.01')).toMatchObject({ jabatan: 'Kaur Umum', ttd: 'Pelaksana Kegiatan (Kaur Umum)' });
+    const s = d.spp.find((x) => x.kdKeg === '1.1.01')!;
+    const l2 = buatLaporan('spp2', d, { sppId: s.id });
+    const ttd = l2.blok.find((b) => b.jenis === 'ttd') as { kolom: { jabatan: string }[] };
+    expect(ttd.kolom[0].jabatan).toBe('Pelaksana Kegiatan (Kaur Umum)');
+    const l1 = buatLaporan('spp1', d, { sppId: s.id });
+    expect(JSON.stringify(l1.blok)).toMatch(/Akumulasi SPP s\.d\. sebelumnya/);
+  });
+
   it('daftar temuan memuat tanggapan desa dan status', async () => {
     const d = await data();
     const l = buatLaporan('temuan', d, {});

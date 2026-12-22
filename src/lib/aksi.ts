@@ -31,6 +31,7 @@ export const verifikasiSpp = lewat('verifikasiSpp');
 export const setujuiSpp = lewat('setujuiSpp');
 export const cairkanSpp = lewat('cairkanSpp');
 export const batalCairSpp = lewat('batalCairSpp');
+export const hapusBuktiDn = lewat('hapusBuktiDn');
 export const spjPanjar = lewat('spjPanjar');
 export const simpanSetorPajak = lewat('simpanSetorPajak');
 export const simpanMutasi = lewat('simpanMutasi');

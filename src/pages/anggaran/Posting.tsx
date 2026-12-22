@@ -3,10 +3,10 @@ import { useMemo } from 'react';
 import { DateInput, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { hariIni, tglID } from '../../lib/format';
-import { statusKegiatanWajib, validasiPosting } from '../../lib/keuangan';
+import { statusKegiatanWajib, validasiPerencanaan, validasiPosting } from '../../lib/keuangan';
 import * as L from '../../lib/aksi';
 import { useAnggaran, useTa } from '../../lib/useTa';
-import type { JenisPosting, Posting as TPosting, RincianAnggaran } from '../../lib/types';
+import type { JenisPosting, PaguIndikatif, Posting as TPosting, RincianAnggaran, RkpKegiatan } from '../../lib/types';
 
 const JENIS: Record<JenisPosting, string> = { AWAL: 'Awal Tahun (Perdes APBDes)', PERGESERAN: 'Pergeseran (Perkades)', PERUBAHAN: 'Perubahan (Perdes Perubahan APBDes)' };
 
@@ -15,14 +15,19 @@ export default function Posting() {
   const aksi = useAksi();
   const [form] = Form.useForm();
   const { data: rincian } = useTa<RincianAnggaran>('rincian');
+  const { data: rkp } = useTa<RkpKegiatan>('rkp');
+  const { data: pagu } = useTa<PaguIndikatif>('paguIndikatif');
   const { postings, posting } = useAnggaran();
   const jenis = Form.useWatch('jenis', form) as JenisPosting | undefined;
-  const masalah = useMemo(() => validasiPosting(rincian, konfig.kegiatanWajib, jenis ?? (posting ? 'PERGESERAN' : 'AWAL'), postings.length > 0), [rincian, konfig, jenis, posting, postings.length]);
+  const masalah = useMemo(() => {
+    const j = jenis ?? (posting ? 'PERGESERAN' : 'AWAL');
+    return [...validasiPosting(rincian, konfig.kegiatanWajib, j, postings.length > 0), ...validasiPerencanaan(rincian, rkp, pagu, !!konfig.kontrolRkp && j === 'AWAL')];
+  }, [rincian, konfig, jenis, posting, postings.length, rkp, pagu]);
   const wajib = statusKegiatanWajib(rincian, konfig.kegiatanWajib);
   const ro = readOnly || !hak('posting', 'tambah');
 
   const kirim = async (v: { jenis: JenisPosting; tgl: string; dasarHukum: string; tglDasarHukum?: string }) => {
-    const r = await aksi(() => L.postingApbdes(sesi!, v, konfig.kegiatanWajib), 'Posting APBDes berhasil');
+    const r = await aksi(() => L.postingApbdes(sesi!, v, konfig.kegiatanWajib, !!konfig.kontrolRkp), 'Posting APBDes berhasil');
     if (r?.peringatan.length) r.peringatan.forEach((p) => console.warn(p.pesan));
     if (r) form.resetFields();
   };

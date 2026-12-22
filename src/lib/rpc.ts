@@ -32,9 +32,10 @@ const a3 = <F>(a: Args) => a[2] as P3<F>;
 export const DAFTAR_AKSI = {
   simpanRincian: { izin: 'tulis', jalankan: (s, a) => L.simpanRincian(s, a1<typeof L.simpanRincian>(a)) },
   simpanRak: { izin: 'tulis', jalankan: (s, a) => L.simpanRak(s, a1<typeof L.simpanRak>(a), a2<typeof L.simpanRak>(a)) },
+  ambilPembiayaanRkp: { izin: 'tulis', jalankan: (s) => L.ambilPembiayaanRkp(s) },
   buatSilpaOtomatis: { izin: 'tulis', jalankan: (s, a) => L.buatSilpaOtomatis(s, a1<typeof L.buatSilpaOtomatis>(a)) },
   // Kegiatan wajib diambil dari konfigurasi kabupaten, bukan dari klien.
-  postingApbdes: { izin: 'tulis', jalankan: (s, a, k) => L.postingApbdes(s, a1<typeof L.postingApbdes>(a), k.kegiatanWajib ?? []) },
+  postingApbdes: { izin: 'tulis', jalankan: (s, a, k) => L.postingApbdes(s, a1<typeof L.postingApbdes>(a), k.kegiatanWajib ?? [], !!k.kontrolRkp) },
   batalPostingTerakhir: { izin: 'tulis', jalankan: (s) => L.batalPostingTerakhir(s) },
   simpanPenerimaan: { izin: 'tulis', jalankan: (s, a) => L.simpanPenerimaan(s, a1<typeof L.simpanPenerimaan>(a)) },
   hapusTransaksi: { izin: 'tulis', jalankan: (s, a) => L.hapusTransaksi(s, a1<typeof L.hapusTransaksi>(a), a2<typeof L.hapusTransaksi>(a)) },
@@ -56,6 +57,9 @@ export const DAFTAR_AKSI = {
   simpanJurnal: { izin: 'tulis', jalankan: (s, a) => L.simpanJurnal(s, a1<typeof L.simpanJurnal>(a)) },
   postingJurnal: { izin: 'tulis', jalankan: (s, a) => L.postingJurnal(s, a1<typeof L.postingJurnal>(a)) },
   hapusJurnal: { izin: 'tulis', jalankan: (s, a) => L.hapusJurnal(s, a1<typeof L.hapusJurnal>(a)) },
+  cekTutupBuku: { izin: 'tulis', jalankan: (s) => L.cekTutupBuku(s) },
+  tutupBuku: { izin: 'tulis', jalankan: (s) => L.tutupBuku(s) },
+  batalTutupBuku: { izin: 'admin', jalankan: (s, a) => L.batalTutupBuku(s, a1<typeof L.batalTutupBuku>(a)) },
   pulihkanBackup: { izin: 'admin', jalankan: (s, a) => L.pulihkanBackup(s, a1<typeof L.pulihkanBackup>(a)) },
 } satisfies Record<string, Def>;
 

@@ -72,9 +72,10 @@ export function SumberDanaSelect(props: { value?: string; onChange?: (v: string)
   return <Select value={props.value} onChange={props.onChange} options={opts} disabled={props.disabled} mode={props.mode} placeholder="Sumber dana" />;
 }
 
-export function KasSelect(props: { value?: string; onChange?: (v: string) => void; disabled?: boolean }) {
+/** Pilihan kas. `nonKas` menambah opsi "Non-kas (swadaya)" bernilai 'NONKAS'. */
+export function KasSelect(props: { value?: string; onChange?: (v: string) => void; disabled?: boolean; nonKas?: boolean }) {
   return <Select value={props.value} onChange={props.onChange} disabled={props.disabled}
-    options={[{ value: 'BANK', label: 'Kas di Bank' }, { value: 'TUNAI', label: 'Kas Tunai' }]} />;
+    options={[{ value: 'BANK', label: 'Kas di Bank' }, { value: 'TUNAI', label: 'Kas Tunai' }, ...(props.nonKas ? [{ value: 'NONKAS', label: 'Non-kas (swadaya barang/tenaga)' }] : [])]} />;
 }
 
 export const PAJAK_OPTIONS = (Object.keys(PAJAK_LABEL) as JenisPajak[]).map((k) => ({ value: k, label: PAJAK_LABEL[k] }));

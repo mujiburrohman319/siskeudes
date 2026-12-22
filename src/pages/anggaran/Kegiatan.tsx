@@ -10,7 +10,7 @@ import { useDesaCol, useTa } from '../../lib/useTa';
 import type { KegiatanAnggaran, Perangkat, RincianAnggaran, RkpKegiatan } from '../../lib/types';
 
 export default function Kegiatan() {
-  const { ctx, kegiatanMap, hak, readOnly } = useApp();
+  const { ctx, kegiatanMap, hak, readOnly, konfig } = useApp();
   const aksi = useAksi();
   const { message } = App.useApp();
   const { data: rkp } = useTa<RkpKegiatan>('rkp');
@@ -51,7 +51,8 @@ export default function Kegiatan() {
         await store.remove(taDoc(ctx, 'kegiatan', row.id));
       }}
       fields={[
-        { name: 'kdKeg', label: 'Kode', required: true, width: 90, input: <KegiatanSelect /> },
+        { name: 'kdKeg', label: 'Kode', required: true, width: 90, help: konfig.kontrolRkp ? 'Kontrol RKP aktif: hanya kegiatan yang ada di RKP Desa tahun ini' : undefined,
+          input: <KegiatanSelect pilihan={konfig.kontrolRkp ? [...new Set(rkp.filter((r) => r.jenis === 'KEGIATAN' && r.kdKeg).map((r) => r.kdKeg!))].map((kode) => ({ kode, nama: kegiatanMap.get(kode) ?? '' })) : undefined} /> },
         { name: 'nama', label: 'Nama Kegiatan', form: false },
         { name: 'pelaksana', label: 'Pelaksana Kegiatan', type: 'select', options: opsiPelaksana, help: 'Daftar dari Data Umum Desa > Pelaksana Kegiatan' },
         { name: 'lokasi', label: 'Lokasi' },

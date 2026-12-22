@@ -75,6 +75,7 @@ describe('isolasi desa', () => {
   it('desa boleh menulis anggaran (rincian, kegiatan, RKP) miliknya', async () => {
     await assertSucceeds(setDoc(doc(db('opA'), `${TA}/rincian/r2`), { nilai: 5 }));
     await assertSucceeds(setDoc(doc(db('opA'), `${TA}/kegiatan/k1`), { nama: 'K' }));
+    await assertSucceeds(setDoc(doc(db('opA'), `${TA}/calk/main`), { pendahuluan: 'x' }));
     await assertSucceeds(setDoc(doc(db('opA'), 'pemda/kab1/desa/desaA/perangkat/p1'), { nama: 'Kades' }));
   });
 });
@@ -92,7 +93,7 @@ describe('peran baca-saja', () => {
 });
 
 describe('koleksi keuangan hanya ditulis server', () => {
-  const koleksi = ['ledger', 'spp', 'penerimaan', 'setorPajak', 'mutasi', 'pengembalian', 'posting', 'jurnal', 'saldoAwal', 'penutupanKas', 'audit', 'counter'];
+  const koleksi = ['ledger', 'spp', 'penerimaan', 'setorPajak', 'mutasi', 'pengembalian', 'posting', 'jurnal', 'saldoAwal', 'penutupanKas', 'audit', 'counter', 'tutupBuku'];
   for (const c of koleksi) {
     it(`operator dan admin tidak bisa membuat ${c}`, async () => {
       await assertFails(setDoc(doc(db('opA'), `${TA}/${c}/baru`), { tgl: '2026-02-01', bulan: 2, nilai: 1 }));

@@ -38,6 +38,8 @@ export const MENU: MenuGroup[] = [
   {
     key: 'perencanaan', label: 'Perencanaan', items: [
       { key: 'rpjm', path: '/perencanaan/rpjm', label: 'RPJM Desa', desa: true },
+      { key: 'pagu', path: '/perencanaan/pagu', label: 'Pagu Indikatif', desa: true },
+      { key: 'usulan', path: '/perencanaan/usulan', label: 'DU-RKP (Usulan)', desa: true },
       { key: 'rkp', path: '/perencanaan/rkp', label: 'RKP Desa', desa: true },
     ],
   },
@@ -54,6 +56,7 @@ export const MENU: MenuGroup[] = [
       { key: 'penerimaan', path: '/tu/penerimaan', label: 'Penerimaan Desa', desa: true },
       { key: 'spp', path: '/tu/spp', label: 'SPP Kegiatan & Pencairan', desa: true },
       { key: 'pajak', path: '/tu/pajak', label: 'Penyetoran Pajak', desa: true },
+      { key: 'bupot', path: '/tu/bukti-potong', label: 'Bukti Potong (Coretax)', desa: true },
       { key: 'mutasi', path: '/tu/mutasi', label: 'Mutasi & Penutupan Kas', desa: true },
       { key: 'pengembalian', path: '/tu/pengembalian', label: 'Pengembalian Belanja', desa: true },
     ],
@@ -62,6 +65,7 @@ export const MENU: MenuGroup[] = [
     key: 'pembukuan', label: 'Pembukuan', items: [
       { key: 'saldoawal', path: '/buku/saldo-awal', label: 'Saldo Awal', desa: true },
       { key: 'jurnal', path: '/buku/jurnal', label: 'Jurnal', desa: true },
+      { key: 'tutupbuku', path: '/buku/tutup-buku', label: 'Tutup Buku & CaLK', desa: true },
     ],
   },
   {

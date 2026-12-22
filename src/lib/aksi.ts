@@ -20,6 +20,7 @@ function lewat<K extends NamaAksi>(nama: K): (typeof L)[K] {
 export const simpanRincian = lewat('simpanRincian');
 export const simpanRak = lewat('simpanRak');
 export const buatSilpaOtomatis = lewat('buatSilpaOtomatis');
+export const ambilPembiayaanRkp = lewat('ambilPembiayaanRkp');
 export const postingApbdes = lewat('postingApbdes');
 export const batalPostingTerakhir = lewat('batalPostingTerakhir');
 export const simpanPenerimaan = lewat('simpanPenerimaan');
@@ -42,3 +43,6 @@ export const simpanJurnal = lewat('simpanJurnal');
 export const postingJurnal = lewat('postingJurnal');
 export const hapusJurnal = lewat('hapusJurnal');
 export const pulihkanBackup = lewat('pulihkanBackup');
+export const cekTutupBuku = lewat('cekTutupBuku');
+export const tutupBuku = lewat('tutupBuku');
+export const batalTutupBuku = lewat('batalTutupBuku');

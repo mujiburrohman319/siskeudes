@@ -2,8 +2,8 @@
 // Semua nama desa dan angka bersifat fiktif untuk latihan.
 import { bagiRata } from './keuangan';
 import * as L from './aksi';
-import { P, taDoc, type Ctx } from './paths';
-import { KEGIATAN_WAJIB_DEFAULT, REF_AKUN, REF_KEGIATAN, REF_SUMBER_DANA } from './referensi';
+import { desaCol, P, taDoc, type Ctx } from './paths';
+import { DASAR_HUKUM_PERDES, KEGIATAN_WAJIB_DEFAULT, REF_AKUN, REF_KEGIATAN, REF_SUMBER_DANA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
 import type { KelompokAnggaran, KonfigurasiKab, RabItem, Role } from './types';
 
@@ -19,7 +19,7 @@ export async function seedReferensi(store: DataStore, pemdaId: string) {
 }
 
 export function konfigurasiDefault(): KonfigurasiKab {
-  return { kontrolRAK: true, kertas: 'A4', kegiatanWajib: KEGIATAN_WAJIB_DEFAULT, wajibLampiran: false, hakMenu: {} };
+  return { kontrolRAK: true, kertas: 'A4', kegiatanWajib: KEGIATAN_WAJIB_DEFAULT, wajibLampiran: false, dasarHukumPerdes: DASAR_HUKUM_PERDES, hakMenu: {} };
 }
 
 /** Membuat pemda contoh + pengguna demo (hanya mode lokal). */
@@ -70,6 +70,19 @@ export async function isiContohApbdes(store: DataStore, ctx: Ctx, oleh: string, 
       data: { alamat: 'Jl. Desa No. 1', namaKades: 'H. Abdul Rahman', namaSekdes: 'Siti Aminah', namaKaurKeu: 'Rudi Hartono', noPerdesApbdes: `1 Tahun ${ta}`, tglPerdesApbdes: `${ta}-01-02`, noPerkadesPenjabaran: `1 Tahun ${ta}`, tglPerkadesPenjabaran: `${ta}-01-03` },
     },
   ]);
+  // Perangkat desa contoh (dipakai Daftar Nominatif Siltap/tunjangan) — hanya bila belum ada.
+  if (!(await store.list(desaCol(ctx, 'perangkat'))).length) {
+    const pr = (id: string, nama: string, jabatan: string, siltap: number, tunjangan: number, pelaksana = false) =>
+      ({ type: 'set' as const, path: `${desaCol(ctx, 'perangkat')}/${id}`, data: { nama, jabatan, siltap, tunjangan, pelaksana, bank: 'Bank Kalbar', noRekening: `10200${id}` } });
+    await store.write([
+      pr('p01', 'H. Abdul Rahman', 'Kepala Desa', 3_000_000, 1_000_000),
+      pr('p02', 'Siti Aminah', 'Sekretaris Desa', 2_500_000, 500_000),
+      pr('p03', 'Rudi Hartono', 'Kaur Keuangan', 2_500_000, 500_000),
+      pr('p04', 'Dewi Lestari', 'Kaur Umum', 2_500_000, 500_000, true),
+      pr('p05', 'Ahmad Fauzi', 'Kasi Pemerintahan', 2_500_000, 500_000, true),
+      pr('p06', 'Nur Hasanah', 'Kasi Kesejahteraan', 2_500_000, 500_000, true),
+    ]);
+  }
   // Saldo awal termasuk koleksi keuangan: lewat layanan (server di mode Firebase).
   await L.simpanSaldoAwal(s, { kasBank: 20_000_000, kasTunai: 0, panjar: 0, utangPajak: 0 });
   const add = async (kelompok: KelompokAnggaran, kdRek: string, sumberDana: string, items: RabItem[], kdKeg?: string, rak?: number[]) => {

@@ -152,6 +152,13 @@ export interface ProfilDesa {
   tglPerdesApbdes?: string;
   noPerkadesPenjabaran?: string;
   tglPerkadesPenjabaran?: string;
+  namaKetuaBpd?: string;
+  /** NPWP desa sebagai pemotong pajak (16 digit). */
+  npwp?: string;
+  /** Nomor Identitas Tempat Kegiatan Usaha desa (22 digit), untuk bukti potong Coretax. */
+  nitku?: string;
+  noPerkadesPerubahan?: string;
+  tglPerkadesPerubahan?: string;
 }
 
 export interface KonfigurasiKab {
@@ -159,6 +166,12 @@ export interface KonfigurasiKab {
   kertas: 'A4' | 'F4';
   kegiatanWajib: string[]; // kode kegiatan yang wajib dianggarkan sebelum posting
   wajibLampiran: boolean;
+  /** Bila aktif: posting Awal Tahun ditolak bila kegiatan belanja tidak ada di RKP atau pendapatan melebihi pagu indikatif. */
+  kontrolRkp?: boolean;
+  /** Kode Objek Pajak Coretax per jenis PPh, dipakai saat membuat XML bukti potong. */
+  kodeObjekPajak?: Partial<Record<'PPH21' | 'PPH22' | 'PPH23' | 'PPH4_2', string>>;
+  /** Dasar hukum "Mengingat" pada batang tubuh Perdes/Perkades APBDes, satu per baris. */
+  dasarHukumPerdes?: string[];
   /** hakMenu[grup][menuKey][aksi] = false berarti tombol disembunyikan */
   hakMenu: Record<string, Record<string, Partial<Record<AksiMenu, boolean>>>>;
 }
@@ -202,6 +215,37 @@ export interface RkpKegiatan {
   pola?: 'SWAKELOLA' | 'KERJASAMA' | 'PIHAK_KETIGA';
   pelaksana?: string;
   prioritas?: number;
+  /** Asal usulan DU-RKP, bila kegiatan ini berasal dari usulan. */
+  usulanId?: string;
+}
+
+/** Pagu indikatif desa per sumber dana (dari surat pagu kabupaten), id = kode sumber dana. */
+export interface PaguIndikatif {
+  id: string;
+  sumberDana: string;
+  nilai: number;
+  keterangan?: string;
+}
+
+export type AsalUsulan = 'MUSDUS' | 'MUSDES' | 'RPJM' | 'LAINNYA';
+export type StatusUsulan = 'USULAN' | 'DITERIMA' | 'DITOLAK';
+
+/** Daftar Usulan RKP Desa (DU-RKP) hasil musyawarah dusun/desa. */
+export interface UsulanRkp {
+  id: string;
+  asal: AsalUsulan;
+  pengusul: string;
+  kdKeg?: string;
+  uraian: string;
+  lokasi?: string;
+  volume?: string;
+  sasaran?: string;
+  biaya: number;
+  sumberDana?: string;
+  prioritas?: number;
+  status: StatusUsulan;
+  rkpId?: string;
+  alasan?: string;
 }
 
 // ---------------- Penganggaran ----------------
@@ -312,6 +356,10 @@ export interface Spp {
   rincian: SppRincian[];
   bukti: BuktiPengeluaran[];
   kas: JenisKas;
+  /** Belanja dari swadaya non-kas (barang/tenaga): realisasi tanpa mengurangi kas. Hanya SPP definitif. */
+  nonKas?: boolean;
+  /** SPP ber-Daftar Nominatif: bukti dibentuk dari daftar penerima (siltap, tunjangan, honor). */
+  dn?: boolean;
   verifikasi?: JejakStatus;
   persetujuan?: JejakStatus;
   pencairan?: JejakStatus & { noBukti: string };
@@ -335,6 +383,10 @@ export interface Penerimaan {
   penyetor?: string;
   nilai: number;
   kas: JenisKas;
+  /** Swadaya barang/tenaga: dicatat sebagai realisasi pendapatan tanpa menambah kas. */
+  nonKas?: boolean;
+  /** Tahap penyaluran Dana Desa (1/2/3). */
+  tahap?: number;
   lampiranUrl?: string;
 }
 
@@ -358,6 +410,9 @@ export interface Mutasi {
   ke: JenisKas;
   nilai: number;
   uraian: string;
+  /** Nomor slip setoran bank (penyetoran tunai ke bank). */
+  noSlip?: string;
+  lampiranUrl?: string;
 }
 
 export interface Pengembalian {
@@ -426,7 +481,56 @@ export interface SaldoAwal {
   kasTunai: number;
   panjar: number;
   utangPajak: number;
+  // Kekayaan non-kas per 1 Januari (Laporan Kekayaan Milik Desa tahun lalu). Opsional.
+  piutang?: number;
+  persediaan?: number;
+  investasi?: number; // penyertaan modal desa (BUM Desa)
+  asetTetap?: number;
+  danaCadangan?: number;
+  asetLain?: number;
+  utangLain?: number;
+  /** Diisi otomatis oleh Tutup Buku tahun sebelumnya. */
+  dariTutupBuku?: number;
   keterangan?: string;
+}
+
+/** Hasil tutup buku tahunan: ta/{ta}/tutupBuku/main. */
+export interface TutupBuku {
+  id: string;
+  tgl: string;
+  oleh: string;
+  /** Laporan Kekayaan Milik Desa per 31 Desember. */
+  neraca: Neraca;
+  /** SiLPA per sumber dana (dibawa ke rincian 6.1.1.01 tahun berikut). */
+  silpa: Record<string, number>;
+  jurnalPenutupId: string;
+}
+
+/** Laporan Kekayaan Milik Desa (neraca) dalam rupiah. */
+export interface Neraca {
+  kasBank: number;
+  kasTunai: number;
+  panjar: number;
+  piutang: number;
+  persediaan: number;
+  investasi: number;
+  asetTetap: number;
+  danaCadangan: number;
+  asetLain: number;
+  utangPajak: number;
+  utangLain: number;
+  totalAset: number;
+  totalKewajiban: number;
+  kekayaanBersih: number;
+}
+
+/** Narasi CaLK yang diisi desa: ta/{ta}/calk/main. Bagian kosong diisi teks otomatis. */
+export interface NarasiCalk {
+  pendahuluan?: string;
+  ekonomi?: string;
+  kebijakan?: string;
+  penjelasan?: string;
+  penutup?: string;
 }
 
 export interface JurnalBaris {
@@ -442,6 +546,8 @@ export interface Jurnal {
   uraian: string;
   baris: JurnalBaris[];
   posted: boolean;
+  /** UMUM (default), PENYESUAIAN, atau PENUTUP (dibuat Tutup Buku). */
+  jenis?: 'UMUM' | 'PENYESUAIAN' | 'PENUTUP';
   lampiranUrl?: string;
 }
 

@@ -39,6 +39,8 @@ interface Props<T extends { id: string }> {
   rowActions?: (row: T) => ReactNode;
   modalWidth?: number;
   summary?: (rows: T[]) => ReactNode;
+  /** Ubah baris sebelum dimuat ke form (mis. menurunkan field turunan). */
+  toForm?: (row: T) => Record<string, unknown>;
   /** false = data tidak dapat diubah, hanya tambah/hapus (transaksi) */
   editable?: boolean;
 }
@@ -68,7 +70,7 @@ export function CrudPage<T extends { id: string }>(p: Props<T>) {
   const buka = (row: T | null) => {
     setEditing(row);
     form.resetFields();
-    form.setFieldsValue(row ?? p.defaults ?? {});
+    form.setFieldsValue(row ? (p.toForm ? p.toForm(row) : row) : p.defaults ?? {});
     setOpen(true);
   };
 

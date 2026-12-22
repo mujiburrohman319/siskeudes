@@ -1,15 +1,16 @@
 import { CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, PlusOutlined, PrinterOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Col, Descriptions, Dropdown, Form, Input, Modal, Popconfirm, Row, Segmented, Select, Space, Table, Typography } from 'antd';
+import { Alert, Button, Card, Col, Descriptions, Dropdown, Form, Input, Modal, Popconfirm, Row, Segmented, Select, Space, Table, Tag, Typography } from 'antd';
 import { useMemo, useState } from 'react';
 import { BuktiEditor, type RekPilihan } from '../../components/BuktiEditor';
+import DnModal from '../../components/DnModal';
 import { DateInput, KasSelect, MoneyInput, StatusTag, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { hariIni, sum, tglID } from '../../lib/format';
 import { cmpKode, keyRinci, komitmenSpp, sisaPagu } from '../../lib/keuangan';
 import * as L from '../../lib/aksi';
 import { cetakLaporan } from '../../lib/laporan/cetak';
-import { useAnggaran, useTa } from '../../lib/useTa';
-import type { BuktiPengeluaran, JenisKas, JenisSpp, KegiatanAnggaran, Pengembalian, Spp, SppRincian, StatusSpp } from '../../lib/types';
+import { useAnggaran, useDesaCol, useTa } from '../../lib/useTa';
+import type { BuktiPengeluaran, JenisKas, JenisSpp, KegiatanAnggaran, Pengembalian, Perangkat, Spp, SppRincian, StatusSpp } from '../../lib/types';
 
 const JENIS: Record<JenisSpp, string> = { PANJAR: 'Panjar', DEFINITIF: 'Definitif', PEMBIAYAAN: 'Pembiayaan' };
 
@@ -19,9 +20,10 @@ interface Draft {
   jenis: JenisSpp;
   kdKeg?: string;
   uraian: string;
-  kas: JenisKas;
+  kas: JenisKas | 'NONKAS';
   nilai: Record<string, number>; // key kdRek|sumberDana
   bukti: BuktiPengeluaran[];
+  dn?: boolean;
 }
 
 function FormSpp({ draft, setDraft, spps, onClose }: { draft: Draft; setDraft: (d: Draft) => void; spps: Spp[]; onClose: () => void }) {
@@ -30,6 +32,8 @@ function FormSpp({ draft, setDraft, spps, onClose }: { draft: Draft; setDraft: (
   const { posting } = useAnggaran();
   const { data: kegiatan } = useTa<KegiatanAnggaran>('kegiatan');
   const { data: pengembalian } = useTa<Pengembalian>('pengembalian');
+  const { data: perangkat } = useDesaCol<Perangkat>('perangkat');
+  const [bukaDn, setBukaDn] = useState(false);
   const kom = useMemo(() => komitmenSpp(spps, pengembalian, draft.id), [spps, pengembalian, draft.id]);
   const keg = draft.jenis === 'PEMBIAYAAN' ? undefined : draft.kdKeg;
 
@@ -54,16 +58,16 @@ function FormSpp({ draft, setDraft, spps, onClose }: { draft: Draft; setDraft: (
 
   const simpan = async () => {
     const rincian: SppRincian[] = Object.entries(draft.nilai).filter(([, v]) => v > 0).map(([k, v]) => ({ kdRek: k.split('|')[0], sumberDana: k.split('|')[1], nilai: v }));
-    const ok = await aksi(() => L.simpanSpp(sesi!, { id: draft.id, tgl: draft.tgl, jenis: draft.jenis, kdKeg: keg, uraian: draft.uraian, kas: draft.kas, rincian, bukti: draft.jenis === 'PANJAR' ? [] : draft.bukti }, konfig.kontrolRAK), 'SPP tersimpan sebagai Draft');
+    const ok = await aksi(() => L.simpanSpp(sesi!, { id: draft.id, tgl: draft.tgl, jenis: draft.jenis, kdKeg: keg, uraian: draft.uraian, kas: draft.kas === 'NONKAS' ? 'BANK' : draft.kas, nonKas: draft.kas === 'NONKAS' || undefined, dn: draft.dn || undefined, rincian, bukti: draft.jenis === 'PANJAR' ? [] : draft.bukti }, konfig.kontrolRAK), 'SPP tersimpan sebagai Draft');
     if (ok) onClose();
   };
 
   return (
     <Modal open width={1100} title={draft.id ? 'Ubah SPP' : 'Buat SPP'} onCancel={onClose} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnClose>
       <Row gutter={12}>
-        <Col span={8}><Typography.Text type="secondary">Jenis SPP</Typography.Text><Segmented block value={draft.jenis} onChange={(v) => setDraft({ ...draft, jenis: v as JenisSpp, nilai: {}, bukti: [] })} options={(Object.keys(JENIS) as JenisSpp[]).map((k) => ({ value: k, label: JENIS[k] }))} /></Col>
+        <Col span={8}><Typography.Text type="secondary">Jenis SPP</Typography.Text><Segmented block value={draft.jenis} onChange={(v) => setDraft({ ...draft, jenis: v as JenisSpp, nilai: {}, bukti: [], kas: v !== 'DEFINITIF' && draft.kas === 'NONKAS' ? 'BANK' : draft.kas })} options={(Object.keys(JENIS) as JenisSpp[]).map((k) => ({ value: k, label: JENIS[k] }))} /></Col>
         <Col span={4}><Typography.Text type="secondary">Tanggal</Typography.Text><DateInput value={draft.tgl} onChange={(v) => setDraft({ ...draft, tgl: v })} /></Col>
-        <Col span={4}><Typography.Text type="secondary">Dibayar dari</Typography.Text><KasSelect value={draft.kas} onChange={(v) => setDraft({ ...draft, kas: v as JenisKas })} /></Col>
+        <Col span={4}><Typography.Text type="secondary">Dibayar dari</Typography.Text><KasSelect nonKas={draft.jenis === 'DEFINITIF'} value={draft.kas} onChange={(v) => setDraft({ ...draft, kas: v as Draft['kas'] })} /></Col>
         <Col span={8}><Typography.Text type="secondary">Uraian</Typography.Text><Input value={draft.uraian} onChange={(e) => setDraft({ ...draft, uraian: e.target.value })} /></Col>
         {draft.jenis !== 'PEMBIAYAAN' && (
           <Col span={24} style={{ marginTop: 8 }}><Typography.Text type="secondary">Kegiatan</Typography.Text>
@@ -88,10 +92,21 @@ function FormSpp({ draft, setDraft, spps, onClose }: { draft: Draft; setDraft: (
           <Space style={{ marginTop: 16, marginBottom: 8 }}>
             <Typography.Title level={5} style={{ margin: 0 }}>Bukti Pengeluaran</Typography.Title>
             <Button size="small" onClick={isiBuktiOtomatis} disabled={!pilihan.length}>Buat bukti per rincian</Button>
+            {draft.jenis === 'DEFINITIF' && draft.kas !== 'NONKAS' && <Button size="small" onClick={() => setBukaDn(true)} disabled={!barisAnggaran.length}>Daftar Nominatif…</Button>}
+            {draft.dn && <Tag color="geekblue">SPP ber-DN</Tag>}
           </Space>
           <BuktiEditor value={draft.bukti} onChange={(b) => setDraft({ ...draft, bukti: b })} pilihan={pilihan} tglDefault={draft.tgl} />
         </>
       )}
+      {bukaDn && (
+        <DnModal rek={barisAnggaran.map((b) => ({ key: b.key, kdRek: b.kdRek, sumberDana: b.sumberDana, tersedia: b.tersedia }))} akunMap={akunMap} perangkat={perangkat}
+          tgl={draft.tgl} uraian={draft.uraian} onClose={() => setBukaDn(false)}
+          onApply={(key, bukti, nilai) => setDraft({
+            ...draft, dn: true, nilai: { ...draft.nilai, [key]: nilai },
+            bukti: [...draft.bukti.filter((b) => `${b.kdRek}|${b.sumberDana}` !== key), ...bukti],
+          })} />
+      )}
+      {draft.kas === 'NONKAS' && <Alert style={{ marginTop: 12 }} type="info" showIcon message="SPP non-kas: belanja dari swadaya barang/tenaga yang sudah dicatat di Penerimaan (non-kas). Tidak mengurangi kas dan tidak dipungut pajak." />}
       {draft.jenis === 'PANJAR' && <Alert style={{ marginTop: 12 }} type="info" showIcon message="SPP Panjar: bukti dilengkapi saat SPJ setelah panjar dicairkan." />}
     </Modal>
   );
@@ -144,7 +159,7 @@ export default function SppPage() {
   const rows = useMemo(() => [...spps].filter((s) => filter === 'SEMUA' || s.status === filter).sort((a, b) => b.noSpp.localeCompare(a.noSpp)), [spps, filter]);
 
   const ubah = (s: Spp | null) => setDraft(s
-    ? { id: s.id, tgl: s.tgl, jenis: s.jenis, kdKeg: s.kdKeg, uraian: s.uraian, kas: s.kas, nilai: Object.fromEntries(s.rincian.map((r) => [`${r.kdRek}|${r.sumberDana}`, r.nilai])), bukti: s.bukti ?? [] }
+    ? { id: s.id, tgl: s.tgl, jenis: s.jenis, kdKeg: s.kdKeg, uraian: s.uraian, kas: s.nonKas ? 'NONKAS' : s.kas, dn: s.dn, nilai: Object.fromEntries(s.rincian.map((r) => [`${r.kdRek}|${r.sumberDana}`, r.nilai])), bukti: s.bukti ?? [] }
     : { tgl: hariIni(), jenis: 'DEFINITIF', uraian: '', kas: 'BANK', nilai: {}, bukti: [] });
 
   const cetak = (s: Spp, jenis: string) => aksi(() => cetakLaporan(jenis, { ctx: ctx!, desa: desa!, konfig, sppId: s.id }));
@@ -174,7 +189,7 @@ export default function SppPage() {
         columns={[
           { title: 'No. SPP', dataIndex: 'noSpp', width: 130 },
           { title: 'Tanggal', dataIndex: 'tgl', width: 95, render: tglID },
-          { title: 'Jenis', dataIndex: 'jenis', width: 90, render: (j: JenisSpp) => JENIS[j] },
+          { title: 'Jenis', dataIndex: 'jenis', width: 90, render: (j: JenisSpp, s) => <>{JENIS[j]}{s.nonKas && <Tag color="purple" style={{ marginLeft: 4 }}>Non-kas</Tag>}</> },
           { title: 'Kegiatan', dataIndex: 'kdKeg', render: (k?: string) => (k ? `${k} ${kegiatanMap.get(k) ?? ''}` : 'Pembiayaan') },
           { title: 'Uraian', dataIndex: 'uraian' },
           { title: 'Nilai', align: 'right', width: 130, render: (_, s) => <Uang v={sum(s.rincian, (r) => r.nilai)} /> },
@@ -205,6 +220,7 @@ export default function SppPage() {
                     { key: 'spp2', label: 'SPP 2 – Rincian/Pernyataan Tanggung Jawab', onClick: () => cetak(s, 'spp2') },
                     { key: 'sptb', label: 'SPP 3 – SPTB (Daftar Bukti)', onClick: () => cetak(s, 'sptb') },
                     { key: 'kw', label: 'Kuitansi', onClick: () => cetak(s, 'kuitansi') },
+                    ...(s.bukti?.length > 1 || s.dn ? [{ key: 'dn', label: 'Daftar Nominatif', onClick: () => cetak(s, 'daftarNominatif') }] : []),
                   ] }}><Button size="small" icon={<PrinterOutlined />} /></Dropdown>
                 )}
               </Space>
@@ -216,7 +232,7 @@ export default function SppPage() {
       <Modal open={!!cair} title={`Pencairan ${cair?.noSpp}`} okText="Cairkan" cancelText="Batal" onCancel={() => setCair(null)}
         onOk={async () => { const r = await aksi(() => L.cairkanSpp(sesi!, cair!.id, tglCair), 'Dana dicairkan dan dicatat di Buku Kas Umum'); if (r !== undefined) setCair(null); }}>
         <Form layout="vertical"><Form.Item label="Tanggal pencairan"><DateInput value={tglCair} onChange={setTglCair} /></Form.Item></Form>
-        {cair && <Typography.Text>Nilai <Uang v={sum(cair.rincian, (r) => r.nilai)} tebal /> dari kas {cair.kas === 'BANK' ? 'bank' : 'tunai'}; potongan pajak dicatat sebagai pungutan.</Typography.Text>}
+        {cair && <Typography.Text>Nilai <Uang v={sum(cair.rincian, (r) => r.nilai)} tebal /> {cair.nonKas ? 'dicatat sebagai realisasi belanja swadaya non-kas (kas tidak berubah).' : <>dari kas {cair.kas === 'BANK' ? 'bank' : 'tunai'}; potongan pajak dicatat sebagai pungutan.</>}</Typography.Text>}
       </Modal>
       <Modal open={!!tolak} title="Tolak SPP" okText="Tolak" okButtonProps={{ danger: true }} cancelText="Batal" onCancel={() => setTolak(null)}
         onOk={async () => {

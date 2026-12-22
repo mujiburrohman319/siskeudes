@@ -79,6 +79,14 @@ function TabelKelompok({ kelompok, rows, kegiatan }: { kelompok: KelompokAnggara
     if (n !== undefined) message.success(n ? `${n} rincian SiLPA dibuat. Isi nominalnya.` : 'Rincian SiLPA untuk semua sumber dana sudah ada.');
   };
 
+  const ambilRkp = async () => {
+    const h = await aksi(() => L.ambilPembiayaanRkp(sesi!));
+    if (!h) return;
+    if (h.dibuat) message.success(`${h.dibuat} rincian pembiayaan ditarik dari RKP Desa. Periksa RAK-nya di menu Anggaran Kas.`);
+    else if (!h.dilewati.length) message.info('Tidak ada pembiayaan RKP yang belum masuk anggaran.');
+    if (h.dilewati.length) message.warning(`Dilewati: ${h.dilewati.map((d) => `${d.uraian} (${d.alasan})`).join('; ')}. Lengkapi di menu RKP Desa.`, 8);
+  };
+
   const opsiKeg = kegiatan.map((k) => ({ value: k.kdKeg, label: `${k.kdKeg} ${k.nama}` }));
   return (
     <>
@@ -86,6 +94,7 @@ function TabelKelompok({ kelompok, rows, kegiatan }: { kelompok: KelompokAnggara
         {kelompok === 'BELANJA' && <Select allowClear placeholder="Semua kegiatan" style={{ width: 420 }} value={kegFilter} onChange={setKegFilter} options={opsiKeg} showSearch optionFilterProp="label" />}
         {!ro && <Button type="primary" icon={<PlusOutlined />} onClick={() => buka(null)}>Tambah Rincian</Button>}
         {!ro && kelompok === 'PEMBIAYAAN1' && <Button onClick={buatSilpa}>Buat Rincian SiLPA per Sumber Dana</Button>}
+        {!ro && kelompok.startsWith('PEMBIAYAAN') && <Button onClick={ambilRkp}>Ambil Pembiayaan dari RKPDes</Button>}
         <Typography.Text strong>Jumlah: <Uang v={sum(tampil, (r) => r.nilai)} /></Typography.Text>
       </Space>
       <Table<RincianAnggaran> size="small" rowKey="id" dataSource={tampil} pagination={{ pageSize: 50 }}

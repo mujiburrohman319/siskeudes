@@ -1,8 +1,8 @@
 // Logika keuangan murni (tanpa I/O) — mudah diuji.
-import { AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR, AKUN_SURPLUS, KD_SILPA } from './referensi';
+import { AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR, AKUN_SURPLUS, AKUN_SWADAYA, KD_SILPA, REK_DANA_DESA, SD_DANA_DESA } from './referensi';
 import type {
-  JenisKas, JenisPajak, JurnalBaris, KelompokAnggaran, Ledger, Neraca, Pengembalian, PenutupanKas, Posting,
-  RincianAnggaran, SaldoAwal, SnapshotRincian, Spp,
+  JenisKas, JenisPajak, JurnalBaris, KelompokAnggaran, Ledger, Neraca, Penerimaan, Pengembalian, PenutupanKas, Posting,
+  PaguIndikatif, RincianAnggaran, RkpKegiatan, SaldoAwal, SnapshotRincian, Spp,
 } from './types';
 import { bulanDari, sum } from './format';
 
@@ -147,6 +147,20 @@ export function saldoPajak(ledger: Ledger[]): Record<JenisPajak, number> {
   return s;
 }
 
+/** Baris swadaya non-kas: pendapatan atau belanja yang tidak melewati kas. */
+export const adalahNonKas = (l: Pick<Ledger, 'jenis' | 'kas'>) => !l.kas && (l.jenis === 'PENDAPATAN' || l.jenis === 'BELANJA');
+
+/** Swadaya non-kas yang sudah diterima tetapi belum dibelanjakan, per sumber dana. */
+export function saldoSwadaya(ledger: Ledger[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const l of ledger) {
+    if (!adalahNonKas(l)) continue;
+    const sd = l.sumberDana ?? '';
+    out[sd] = (out[sd] ?? 0) + (l.jenis === 'PENDAPATAN' ? l.masuk : -l.keluar);
+  }
+  return out;
+}
+
 /** Saldo panjar yang belum dipertanggungjawabkan. */
 export function saldoPanjar(ledger: Ledger[], awal = 0): number {
   let s = awal;
@@ -198,6 +212,7 @@ export function jurnalDariLedger(l: Ledger): JurnalBaris[] {
     { akun: d, debet: v, kredit: 0 },
     { akun: k, debet: 0, kredit: v },
   ];
+  if (adalahNonKas(l)) return l.jenis === 'PENDAPATAN' ? dk(AKUN_SWADAYA, rek) : dk(rek, AKUN_SWADAYA);
   switch (l.jenis) {
     case 'PENDAPATAN':
     case 'PEMBIAYAAN_TERIMA':
@@ -303,7 +318,7 @@ export function hitungNeraca(ledger: Ledger[], awal: SaldoAwal | null, sampaiBul
     kasTunai: kas.TUNAI,
     panjar: saldoPanjar(L, a.panjar),
     piutang: a.piutang,
-    persediaan: a.persediaan,
+    persediaan: a.persediaan + sum(Object.values(saldoSwadaya(L)), (x) => x),
     investasi: a.investasi + realPrefix(real, '6.2.2') - realPrefix(real, '6.1.3'),
     asetTetap: a.asetTetap + realPrefix(real, '5.3'),
     danaCadangan: a.danaCadangan + realPrefix(real, '6.2.1') - realPrefix(real, '6.1.2'),
@@ -326,11 +341,14 @@ export function surplusKekayaan(ledger: Ledger[], sampaiBulan = 12) {
   return { pendapatan, belanja, belanjaModal, pembiayaanLain, perubahan: pendapatan - (belanja - belanjaModal) + pembiayaanLain };
 }
 
-/** SiLPA tahun berjalan per sumber dana = (pendapatan + penerimaan pembiayaan) − (belanja + pengeluaran pembiayaan). */
+/**
+ * SiLPA tahun berjalan per sumber dana = (pendapatan + penerimaan pembiayaan) − (belanja + pengeluaran pembiayaan).
+ * Swadaya non-kas tidak ikut karena tidak berupa kas yang bisa dibawa ke tahun berikut.
+ */
 export function silpaPerSumberDana(ledger: Ledger[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const l of ledger) {
-    if (!l.realisasi || !l.kdRek || !l.sumberDana) continue;
+    if (!l.realisasi || !l.kdRek || !l.sumberDana || adalahNonKas(l)) continue;
     const kel = kelompokDariRek(l.kdRek);
     const tanda = kel === 'PENDAPATAN' || kel === 'PEMBIAYAAN1' ? 1 : -1;
     out[l.sumberDana] = (out[l.sumberDana] ?? 0) + tanda * l.realisasi;
@@ -365,4 +383,114 @@ export function pasanganPerubahan(postings: Posting[]): { semula: Posting; menja
   if (!menjadi) return null;
   const semula = [...urut].reverse().find((p) => p.no < menjadi.no);
   return semula ? { semula, menjadi } : null;
+}
+
+// ===================== DANA DESA PER TAHAP =====================
+
+export interface BarisTahapDd {
+  /** 0 = SiLPA Dana Desa tahun lalu, 1..3 = tahap penyaluran. */
+  tahap: number;
+  tglSalur: string | null;
+  salur: number;
+  serapan: number;
+  salurKumulatif: number;
+  serapanKumulatif: number;
+}
+
+export const adalahDanaDesa = (kdRek: string) => kdRek === REK_DANA_DESA || kdRek.startsWith(`${REK_DANA_DESA}.`);
+
+/**
+ * Penyaluran dan penyerapan Dana Desa per tahap. Belanja/pengeluaran pembiayaan bersumber DDS
+ * dihitung ke tahap terakhir yang sudah disalurkan pada tanggal transaksi (sebelum tahap 1 → SiLPA DD).
+ */
+export function realisasiDdPerTahap(ledger: Ledger[], penerimaan: Penerimaan[]): BarisTahapDd[] {
+  const salur = new Map<number, { tgl: string | null; nilai: number }>();
+  const tambah = (t: number, tgl: string, v: number) => {
+    const x = salur.get(t) ?? { tgl: null, nilai: 0 };
+    x.nilai += v;
+    if (!x.tgl || tgl < x.tgl) x.tgl = tgl;
+    salur.set(t, x);
+  };
+  for (const p of penerimaan) {
+    if (p.sumberDana !== SD_DANA_DESA) continue;
+    if (p.kdRek === KD_SILPA) tambah(0, p.tgl, p.nilai);
+    else if (adalahDanaDesa(p.kdRek)) tambah(p.tahap ?? 1, p.tgl, p.nilai);
+  }
+  const tahapList = [...salur.keys()].sort((a, b) => a - b);
+  const serap = new Map<number, number>();
+  for (const l of ledger) {
+    if (!l.realisasi || l.sumberDana !== SD_DANA_DESA || !l.kdRek) continue;
+    const kel = kelompokDariRek(l.kdRek);
+    if (kel !== 'BELANJA' && kel !== 'PEMBIAYAAN2') continue;
+    let t = tahapList[0] ?? 0;
+    for (const x of tahapList) if ((salur.get(x)!.tgl ?? '') <= l.tgl) t = x;
+    serap.set(t, (serap.get(t) ?? 0) + l.realisasi);
+  }
+  for (const t of serap.keys()) if (!salur.has(t)) salur.set(t, { tgl: null, nilai: 0 });
+  let sk = 0, rk = 0;
+  return [...salur.keys()].sort((a, b) => a - b).map((t) => {
+    const x = salur.get(t)!;
+    sk += x.nilai; rk += serap.get(t) ?? 0;
+    return { tahap: t, tglSalur: x.tgl, salur: x.nilai, serapan: serap.get(t) ?? 0, salurKumulatif: sk, serapanKumulatif: rk };
+  });
+}
+
+// ===================== PEMBIAYAAN =====================
+
+/** Rekening pembiayaan yang mengubah saldo dana cadangan / penyertaan modal. */
+export const REK_PEMBIAYAAN = {
+  bentukCadangan: '6.2.1', cairCadangan: '6.1.2', penyertaan: '6.2.2', jualKekayaan: '6.1.3',
+} as const;
+
+/** Mutasi dan saldo dana cadangan serta penyertaan modal desa. */
+export function saldoPembiayaan(ledger: Ledger[], awal: SaldoAwal | null) {
+  const real = realisasiPerRek(ledger);
+  const R = REK_PEMBIAYAAN;
+  const cadangan = { awal: awal?.danaCadangan ?? 0, tambah: realPrefix(real, R.bentukCadangan), kurang: realPrefix(real, R.cairCadangan) };
+  const modal = { awal: awal?.investasi ?? 0, tambah: realPrefix(real, R.penyertaan), kurang: realPrefix(real, R.jualKekayaan) };
+  return {
+    cadangan: { ...cadangan, akhir: cadangan.awal + cadangan.tambah - cadangan.kurang },
+    modal: { ...modal, akhir: modal.awal + modal.tambah - modal.kurang },
+  };
+}
+
+// ===================== PERENCANAAN → ANGGARAN =====================
+
+/**
+ * Keselarasan APBDes dengan RKP Desa dan pagu indikatif:
+ * - kegiatan belanja harus ada di RKP TA yang sama;
+ * - anggaran pendapatan per sumber dana tidak melebihi pagu indikatif sumber dana tersebut.
+ * `kontrol` = error (menolak posting), selain itu peringatan.
+ */
+export function validasiPerencanaan(
+  rincian: Pick<RincianAnggaran, 'kelompok' | 'kdKeg' | 'sumberDana' | 'nilai'>[],
+  rkp: Pick<RkpKegiatan, 'jenis' | 'kdKeg'>[],
+  pagu: PaguIndikatif[],
+  kontrol: boolean,
+): MasalahPosting[] {
+  const level = kontrol ? 'error' : 'warning';
+  const out: MasalahPosting[] = [];
+  if (rkp.length || kontrol) {
+    const diRkp = new Set(rkp.filter((r) => r.jenis === 'KEGIATAN' && r.kdKeg).map((r) => r.kdKeg));
+    const luar = [...new Set(rincian.filter((r) => r.kelompok === 'BELANJA' && r.nilai > 0 && r.kdKeg && !diRkp.has(r.kdKeg)).map((r) => r.kdKeg!))].sort(cmpKode);
+    if (luar.length) out.push({ level, pesan: `Kegiatan ${luar.join(', ')} tidak ada di RKP Desa tahun ini.` });
+  }
+  for (const p of pagu) {
+    const pend = sum(rincian.filter((r) => r.kelompok === 'PENDAPATAN' && r.sumberDana === p.sumberDana), (r) => r.nilai);
+    if (pend > p.nilai) out.push({ level, pesan: `Pendapatan ${p.sumberDana} ${pend.toLocaleString('id-ID')} melebihi pagu indikatif ${p.nilai.toLocaleString('id-ID')}.` });
+  }
+  return out;
+}
+
+/** RKP per sumber dana dibanding pagu indikatif (untuk layar RKP dan laporan pagu). */
+export function rkpPerSumberDana(rkp: Pick<RkpKegiatan, 'biaya' | 'sumberDana'>[], pagu: PaguIndikatif[]) {
+  const m = new Map<string, { sumberDana: string; pagu: number; rkp: number }>();
+  for (const p of pagu) m.set(p.sumberDana, { sumberDana: p.sumberDana, pagu: p.nilai, rkp: 0 });
+  for (const r of rkp) {
+    const sd = r.sumberDana ?? '-';
+    const x = m.get(sd) ?? { sumberDana: sd, pagu: 0, rkp: 0 };
+    x.rkp += r.biaya ?? 0;
+    m.set(sd, x);
+  }
+  return [...m.values()].sort((a, b) => a.sumberDana.localeCompare(b.sumberDana));
 }

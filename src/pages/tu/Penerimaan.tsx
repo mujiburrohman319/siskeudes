@@ -33,10 +33,15 @@ export default function PenerimaanPage() {
   return (
     <>
       <CrudPage<Penerimaan> title="Penerimaan Desa (Pendapatan & Penerimaan Pembiayaan)" menuKey="penerimaan" col={taCol(ctx, 'penerimaan')}
-        deskripsi="Penerimaan dicatat ke Buku Kas Umum dan Buku Pembantu Bank/Tunai. Penerimaan SiLPA (6.1.1.01) hanya mencatat realisasi, karena kasnya sudah ada di saldo awal."
+        deskripsi="Penerimaan dicatat ke Buku Kas Umum dan Buku Pembantu Bank/Tunai. Penerimaan SiLPA (6.1.1.01) dan swadaya non-kas hanya mencatat realisasi, tanpa mengubah kas."
         defaults={{ tgl: hariIni(), kas: 'BANK' }}
         sort={(a, b) => b.tgl.localeCompare(a.tgl) || b.noBukti.localeCompare(a.noBukti)}
-        onSave={async (v, e) => { await L.simpanPenerimaan(sesi!, { ...(e ?? {}), ...(v as Penerimaan), id: e?.id }); }}
+        onSave={async (v, e) => {
+          const x = { ...(e ?? {}), ...(v as Penerimaan), id: e?.id } as Omit<Penerimaan, 'kas'> & { kas: string };
+          const nonKas = x.kas === 'NONKAS';
+          await L.simpanPenerimaan(sesi!, { ...x, kas: nonKas ? 'TUNAI' : (x.kas as Penerimaan['kas']), nonKas: nonKas || undefined, tahap: x.sumberDana === 'DDS' && x.kdRek.startsWith('4.2.1') ? x.tahap : undefined });
+        }}
+        toForm={(r) => ({ ...r, kas: r.nonKas ? 'NONKAS' : r.kas })}
         onDelete={(r) => L.hapusTransaksi(sesi!, 'penerimaan', r.id)}
         fields={[
           { name: 'noBukti', label: 'No. Bukti (TBP)', width: 130, help: 'Kosongkan untuk penomoran otomatis' },
@@ -45,7 +50,8 @@ export default function PenerimaanPage() {
           { name: 'sumberDana', label: 'Sumber Dana', required: true, width: 90, input: <SumberDanaSelect /> },
           { name: 'uraian', label: 'Uraian', required: true },
           { name: 'penyetor', label: 'Penyetor', table: false },
-          { name: 'kas', label: 'Kas', required: true, width: 80, input: <KasSelect />, render: (v) => (v === 'BANK' ? 'Bank' : 'Tunai') },
+          { name: 'tahap', label: 'Tahap DD', width: 80, type: 'select', options: [1, 2, 3].map((t) => ({ value: t, label: `Tahap ${t}` })), help: 'Isi untuk penerimaan Dana Desa (4.2.1) — dipakai laporan realisasi DD per tahap', render: (v) => (v ? `Tahap ${v}` : '') },
+          { name: 'kas', label: 'Kas', required: true, width: 90, input: <KasSelect nonKas />, help: 'Non-kas hanya untuk swadaya barang/tenaga (4.1.3)', render: (v, r) => (r.nonKas ? 'Non-kas' : v === 'BANK' ? 'Bank' : 'Tunai') },
           { name: 'nilai', label: 'Nilai', type: 'money', required: true },
           { name: 'lampiranUrl', label: 'Bukti (tautan atau file)', table: false, input: <LampiranInput /> },
         ]} />

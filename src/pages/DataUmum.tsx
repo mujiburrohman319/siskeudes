@@ -39,6 +39,8 @@ export default function DataUmum() {
             <Col md={6}><Form.Item name="noPerkadesPenjabaran" label="No. Perkades Penjabaran"><Input /></Form.Item></Col>
             <Col md={6}><Form.Item name="tglPerkadesPenjabaran" label="Tanggal Perkades"><DateInput /></Form.Item></Col>
             <Col md={8}><Form.Item name="namaKetuaBpd" label="Nama Ketua BPD"><Input /></Form.Item></Col>
+            <Col md={8}><Form.Item name="npwp" label="NPWP Desa (16 digit)" rules={[{ pattern: /^\d{16}$/, message: 'NPWP 16 digit angka' }]}><Input /></Form.Item></Col>
+            <Col md={8}><Form.Item name="nitku" label="NITKU Desa (22 digit)" rules={[{ pattern: /^\d{22}$/, message: 'NITKU 22 digit angka' }]}><Input /></Form.Item></Col>
             <Col md={8}><Form.Item name="noPerkadesPerubahan" label="No. Perkades Penjabaran Perubahan"><Input /></Form.Item></Col>
             <Col md={8}><Form.Item name="tglPerkadesPerubahan" label="Tanggal Perkades Perubahan"><DateInput /></Form.Item></Col>
           </Row>

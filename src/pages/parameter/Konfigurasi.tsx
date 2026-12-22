@@ -1,4 +1,4 @@
-import { Button, Card, Form, Input, Select, Switch, Typography } from 'antd';
+import { Button, Card, Form, Input, Select, Space, Switch, Typography } from 'antd';
 import { useEffect } from 'react';
 import { useAksi, useApp } from '../../context/App';
 import { P } from '../../lib/paths';
@@ -25,6 +25,18 @@ export default function Konfigurasi() {
           extra="Status hijau/merah tampil di menu Posting (fitur 2.0.8 no. 9).">
           <Select mode="multiple" options={opsiKeg} optionFilterProp="label" />
         </Form.Item>
+        <Form.Item name="kontrolRkp" label="Kontrol RKP Desa dan pagu indikatif saat Posting Awal Tahun" valuePropName="checked"
+          extra="Bila aktif, posting ditolak bila ada kegiatan belanja di luar RKP Desa atau pendapatan per sumber dana melebihi pagu indikatif. Bila nonaktif, hanya peringatan.">
+          <Switch />
+        </Form.Item>
+        <Typography.Text strong>Kode Objek Pajak untuk XML bukti potong Coretax</Typography.Text>
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>Isi sesuai daftar Kode Objek Pajak di Coretax/pajak.go.id (format NN-NNN-NN). Unduhan XML ditolak selama kode untuk jenis pajak yang dipakai masih kosong.</Typography.Paragraph>
+        <Space wrap>
+          {(['PPH21', 'PPH22', 'PPH23', 'PPH4_2'] as const).map((j) => (
+            <Form.Item key={j} name={['kodeObjekPajak', j]} label={{ PPH21: 'PPh 21 bukan pegawai', PPH22: 'PPh 22', PPH23: 'PPh 23', PPH4_2: 'PPh 4(2)' }[j]}
+              rules={[{ pattern: /^\d{2}-\d{3}-\d{2}$/, message: 'Format NN-NNN-NN' }]}><Input style={{ width: 150 }} placeholder="NN-NNN-NN" /></Form.Item>
+          ))}
+        </Space>
         <Form.Item name="kertas" label="Ukuran kertas cetak">
           <Select options={[{ value: 'A4', label: 'A4 (210 × 297 mm)' }, { value: 'F4', label: 'F4/Folio (215 × 330 mm)' }]} />
         </Form.Item>

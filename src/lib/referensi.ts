@@ -258,6 +258,7 @@ export const AKUN_NERACA: Record<string, string> = {
   '1.1.1.01': 'Kas di Bank',
   '1.1.1.02': 'Kas Tunai',
   '1.1.3.01': 'Uang Muka/Panjar Kegiatan',
+  '1.1.4.01': 'Persediaan Swadaya Non-kas',
   '3.1.1.01': 'Ekuitas Saldo Awal',
   '3.1.2.01': 'Surplus/Defisit Tahun Berjalan',
   '7.1.1.01': 'Utang PPN',
@@ -279,7 +280,15 @@ export const AKUN_PAJAK: Record<JenisPajak, string> = {
 
 export const AKUN_KAS = { BANK: '1.1.1.01', TUNAI: '1.1.1.02' } as const;
 export const AKUN_PANJAR = '1.1.3.01';
+/** Penampung swadaya non-kas (barang/tenaga) yang sudah diterima tetapi belum dibelanjakan. */
+export const AKUN_SWADAYA = '1.1.4.01';
+/** Rekening pendapatan swadaya yang boleh dicatat non-kas. */
+export const REK_SWADAYA = '4.1.3';
 export const KD_SILPA = '6.1.1.01';
+/** Rekening pendapatan Dana Desa (penerimaannya wajib diberi tahap penyaluran). */
+export const REK_DANA_DESA = '4.2.1';
+/** Kode sumber dana Dana Desa. */
+export const SD_DANA_DESA = 'DDS';
 export const AKUN_SURPLUS = '3.1.2.01';
 
 /** Kegiatan yang wajib dianggarkan sebelum posting (dapat diubah di Konfigurasi). */

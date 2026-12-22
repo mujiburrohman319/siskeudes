@@ -30,6 +30,8 @@ import Perangkat from './pages/parameter/Perangkat';
 import Referensi from './pages/parameter/Referensi';
 import Wilayah from './pages/parameter/Wilayah';
 import Rkp from './pages/perencanaan/Rkp';
+import PaguIndikatif from './pages/perencanaan/PaguIndikatif';
+import Usulan from './pages/perencanaan/Usulan';
 import Rpjm from './pages/perencanaan/Rpjm';
 import Backup from './pages/tools/Backup';
 import Kunci from './pages/tools/Kunci';
@@ -37,6 +39,7 @@ import Monitoring from './pages/tools/Monitoring';
 import Pesan from './pages/tools/Pesan';
 import Mutasi from './pages/tu/Mutasi';
 import Pajak from './pages/tu/Pajak';
+import BuktiPotong from './pages/tu/BuktiPotong';
 import Penerimaan from './pages/tu/Penerimaan';
 import Pengembalian from './pages/tu/Pengembalian';
 import Spp from './pages/tu/Spp';
@@ -62,6 +65,8 @@ function Shell() {
         <Route path="/parameter/konfigurasi" element={<Konfigurasi />} />
         <Route path="/data-umum" element={<DataUmum />} />
         <Route path="/perencanaan/rpjm" element={<Rpjm />} />
+        <Route path="/perencanaan/pagu" element={<PaguIndikatif />} />
+        <Route path="/perencanaan/usulan" element={<Usulan />} />
         <Route path="/perencanaan/rkp" element={<Rkp />} />
         <Route path="/anggaran/kegiatan" element={<Kegiatan />} />
         <Route path="/anggaran/rincian" element={<Rincian />} />
@@ -70,6 +75,7 @@ function Shell() {
         <Route path="/tu/penerimaan" element={<Penerimaan />} />
         <Route path="/tu/spp" element={<Spp />} />
         <Route path="/tu/pajak" element={<Pajak />} />
+        <Route path="/tu/bukti-potong" element={<BuktiPotong />} />
         <Route path="/tu/mutasi" element={<Mutasi />} />
         <Route path="/tu/pengembalian" element={<Pengembalian />} />
         <Route path="/buku/saldo-awal" element={<SaldoAwal />} />

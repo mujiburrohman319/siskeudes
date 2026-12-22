@@ -34,7 +34,7 @@ export const DAFTAR_AKSI = {
   simpanRak: { izin: 'tulis', jalankan: (s, a) => L.simpanRak(s, a1<typeof L.simpanRak>(a), a2<typeof L.simpanRak>(a)) },
   buatSilpaOtomatis: { izin: 'tulis', jalankan: (s, a) => L.buatSilpaOtomatis(s, a1<typeof L.buatSilpaOtomatis>(a)) },
   // Kegiatan wajib diambil dari konfigurasi kabupaten, bukan dari klien.
-  postingApbdes: { izin: 'tulis', jalankan: (s, a, k) => L.postingApbdes(s, a1<typeof L.postingApbdes>(a), k.kegiatanWajib ?? []) },
+  postingApbdes: { izin: 'tulis', jalankan: (s, a, k) => L.postingApbdes(s, a1<typeof L.postingApbdes>(a), k.kegiatanWajib ?? [], !!k.kontrolRkp) },
   batalPostingTerakhir: { izin: 'tulis', jalankan: (s) => L.batalPostingTerakhir(s) },
   simpanPenerimaan: { izin: 'tulis', jalankan: (s, a) => L.simpanPenerimaan(s, a1<typeof L.simpanPenerimaan>(a)) },
   hapusTransaksi: { izin: 'tulis', jalankan: (s, a) => L.hapusTransaksi(s, a1<typeof L.hapusTransaksi>(a), a2<typeof L.hapusTransaksi>(a)) },

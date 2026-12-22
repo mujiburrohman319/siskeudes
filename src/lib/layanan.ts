@@ -4,16 +4,16 @@
 // tanpa mengubah logikanya.
 import { bulanDari, padNo, sekarangISO, sum, uid } from './format';
 import {
-  barisJurnalPenutup, cekPeriodeTerbuka, hitungNeraca, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab,
-  petaAnggaran, postingTerakhir, realisasiPerKey, saldoKas, saldoPajak, saldoPanjar, silpaPerSumberDana, sisaPagu,
-  totalAnggaran, validasiPosting,
+  adalahDanaDesa, REK_PEMBIAYAAN, saldoPembiayaan, barisJurnalPenutup, cekPeriodeTerbuka, hitungNeraca, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab,
+  petaAnggaran, postingTerakhir, realisasiPerKey, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya, silpaPerSumberDana, sisaPagu,
+  totalAnggaran, validasiPerencanaan, validasiPosting,
 } from './keuangan';
 import { KOLEKSI_TA, P, taCol, taDoc, type Ctx, type TaCol } from './paths';
-import { KD_SILPA } from './referensi';
+import { KD_SILPA, REK_SWADAYA, SD_DANA_DESA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
 import type {
   BuktiPengeluaran, JenisKas, JenisPosting, Jurnal, Ledger, Mutasi, Penerimaan, Pengembalian,
-  PenutupanKas, Posting, RincianAnggaran, SaldoAwal, SetorPajak, Spp, TutupBuku,
+  PaguIndikatif, PenutupanKas, Posting, RincianAnggaran, RkpKegiatan, SaldoAwal, SetorPajak, Spp, TutupBuku,
 } from './types';
 
 export interface Sesi {
@@ -134,12 +134,16 @@ export async function postingApbdes(
   s: Sesi,
   inp: { jenis: JenisPosting; tgl: string; dasarHukum: string; tglDasarHukum?: string },
   kegiatanWajib: string[],
+  kontrolRkp = false,
 ) {
   await cekBelumTutupBuku(s);
   const rincian = await list<RincianAnggaran>(s, 'rincian');
   const postings = await list<Posting>(s, 'posting');
   if (!inp.dasarHukum?.trim()) throw new Error('Isi nomor Perdes/Perkades sebagai dasar posting.');
-  const masalah = validasiPosting(rincian, kegiatanWajib, inp.jenis, postings.length > 0);
+  const masalah = [
+    ...validasiPosting(rincian, kegiatanWajib, inp.jenis, postings.length > 0),
+    ...validasiPerencanaan(rincian, await list<RkpKegiatan>(s, 'rkp'), await list<PaguIndikatif>(s, 'paguIndikatif'), kontrolRkp && inp.jenis === 'AWAL'),
+  ];
   const err = masalah.filter((m) => m.level === 'error');
   if (err.length) throw new Error(err.map((m) => m.pesan).join('\n'));
   const no = postings.length ? Math.max(...postings.map((p) => p.no)) + 1 : 1;
@@ -186,15 +190,34 @@ export async function simpanPenerimaan(s: Sesi, inp: Omit<Penerimaan, 'id' | 'no
   if (!p.rincian.some((r) => r.kdRek === inp.kdRek && r.sumberDana === inp.sumberDana)) {
     throw new Error(`Rekening ${inp.kdRek} dengan sumber dana ${inp.sumberDana} tidak ada dalam APBDes yang diposting.`);
   }
+  if (adalahDanaDesa(inp.kdRek)) {
+    if (![1, 2, 3].includes(Number(inp.tahap))) throw new Error('Pilih tahap penyaluran Dana Desa (1, 2, atau 3).');
+    if (inp.sumberDana !== SD_DANA_DESA) throw new Error(`Penerimaan Dana Desa harus bersumber dana ${SD_DANA_DESA}.`);
+  } else if (inp.tahap) {
+    inp = { ...inp, tahap: undefined };
+  }
+  const awalRek = (pre: string) => inp.kdRek === pre || inp.kdRek.startsWith(`${pre}.`);
+  if (awalRek(REK_PEMBIAYAAN.cairCadangan) || awalRek(REK_PEMBIAYAAN.jualKekayaan)) {
+    const led = (await list<Ledger>(s, 'ledger')).filter((l) => !inp.id || l.refId !== inp.id);
+    const sp = saldoPembiayaan(led, await get<SaldoAwal>(s, 'saldoAwal', 'main'));
+    const [nama, saldo] = awalRek(REK_PEMBIAYAAN.cairCadangan) ? ['dana cadangan', sp.cadangan.akhir] : ['penyertaan modal desa', sp.modal.akhir];
+    if (inp.nilai > saldo) throw new Error(`Penerimaan melebihi saldo ${nama} (${saldo.toLocaleString('id-ID')}). Isi saldo awal ${nama} di Saldo Awal bila berasal dari tahun lalu.`);
+  }
+  const nonKas = !!inp.nonKas;
+  if (nonKas && !(inp.kdRek === REK_SWADAYA || inp.kdRek.startsWith(`${REK_SWADAYA}.`))) {
+    throw new Error(`Penerimaan non-kas hanya untuk rekening Swadaya, Partisipasi dan Gotong Royong (${REK_SWADAYA}).`);
+  }
   const lama = inp.id ? await get<Penerimaan & WithLedger>(s, 'penerimaan', inp.id) : null;
   if (lama) cekPeriodeTerbuka(lama.tgl, tutup, s.ctx.ta);
+  if (lama?.nonKas && !nonKas) await cekSwadayaCukup(s, inp.sumberDana, lama.nilai, undefined);
+  if (lama?.nonKas && nonKas && inp.nilai < lama.nilai) await cekSwadayaCukup(s, lama.sumberDana, lama.nilai - inp.nilai, undefined);
   const id = inp.id ?? uid('t');
   const noBukti = inp.noBukti || lama?.noBukti || (await nomor(s, 'TBP'));
   const silpa = inp.kdRek === KD_SILPA;
   const l: Ledger = {
     id: `${id}_0`, tgl: inp.tgl, bulan: bulanDari(inp.tgl), noBukti, uraian: inp.uraian,
     jenis: silpa ? 'SILPA' : kel === 'PENDAPATAN' ? 'PENDAPATAN' : 'PEMBIAYAAN_TERIMA',
-    kas: silpa ? null : inp.kas, masuk: inp.nilai, keluar: 0, kdRek: inp.kdRek, sumberDana: inp.sumberDana,
+    kas: silpa || nonKas ? null : inp.kas, masuk: inp.nilai, keluar: 0, kdRek: inp.kdRek, sumberDana: inp.sumberDana,
     refType: 'penerimaan', refId: id, realisasi: inp.nilai,
   };
   const ops: WriteOp[] = [];
@@ -206,11 +229,27 @@ export async function simpanPenerimaan(s: Sesi, inp: Omit<Penerimaan, 'id' | 'no
   return id;
 }
 
+/**
+ * Swadaya non-kas yang belum terpakai SPP non-kas harus cukup untuk dikurangi sebesar `kurang`.
+ * Dipakai saat SPP non-kas dibuat (kurang = nilai SPP) atau penerimaan swadaya dihapus/dikurangi.
+ */
+async function cekSwadayaCukup(s: Sesi, sumberDana: string, kurang: number, kecualiSpp: string | undefined) {
+  const terima = sum((await list<Penerimaan>(s, 'penerimaan')).filter((p) => p.nonKas && p.sumberDana === sumberDana), (p) => p.nilai);
+  const pakai = sum(
+    (await list<Spp>(s, 'spp')).filter((x) => x.nonKas && x.status !== 'DITOLAK' && x.id !== kecualiSpp),
+    (x) => sum(x.rincian.filter((r) => r.sumberDana === sumberDana), (r) => r.nilai),
+  );
+  if (terima - pakai < kurang) {
+    throw new Error(`Swadaya non-kas ${sumberDana} tidak cukup: tersedia ${(terima - pakai).toLocaleString('id-ID')}, dibutuhkan ${kurang.toLocaleString('id-ID')}.`);
+  }
+}
+
 /** Hapus dokumen transaksi beserta baris bukunya. */
 export async function hapusTransaksi(s: Sesi, col: 'penerimaan' | 'setorPajak' | 'mutasi' | 'pengembalian', id: string) {
-  const d = await get<{ tgl: string } & WithLedger>(s, col, id);
+  const d = await get<{ tgl: string; nonKas?: boolean; nilai?: number; sumberDana?: string } & WithLedger>(s, col, id);
   if (!d) return;
   cekPeriodeTerbuka(d.tgl, await penutupan(s), s.ctx.ta);
+  if (col === 'penerimaan' && d.nonKas) await cekSwadayaCukup(s, d.sumberDana ?? '', d.nilai ?? 0, undefined);
   const ops: WriteOp[] = (d._ledger ?? []).map((lid) => ({ type: 'delete' as const, path: taDoc(s.ctx, 'ledger', lid) }));
   ops.push({ type: 'delete', path: taDoc(s.ctx, col, id) });
   ops.push(auditOp(s, `HAPUS_${col.toUpperCase()}`, id));
@@ -250,6 +289,13 @@ export async function simpanSpp(
     if (v > sp.tersedia) {
       throw new Error(`Nilai SPP rekening ${a.kdRek} (${a.sumberDana}) ${v.toLocaleString('id-ID')} melebihi sisa pagu ${Math.max(sp.tersedia, 0).toLocaleString('id-ID')}${kontrolRAK ? ' menurut jadwal Anggaran Kas (RAK) sampai bulan SPP' : ''}.`);
     }
+  }
+  if (inp.nonKas) {
+    if (inp.jenis !== 'DEFINITIF') throw new Error('SPP non-kas (swadaya) hanya untuk SPP definitif.');
+    if ((inp.bukti ?? []).some((b) => (b.pajak ?? []).some((x) => x.nilai > 0))) throw new Error('Belanja swadaya non-kas tidak dipungut pajak.');
+    const perSd = new Map<string, number>();
+    for (const r of rincian) perSd.set(r.sumberDana, (perSd.get(r.sumberDana) ?? 0) + r.nilai);
+    for (const [sd, v] of perSd) await cekSwadayaCukup(s, sd, v, inp.id);
   }
   let bukti: BuktiPengeluaran[] = [];
   if (inp.jenis !== 'PANJAR') {
@@ -314,7 +360,8 @@ export async function cairkanSpp(s: Sesi, id: string, tgl: string) {
   const noBukti = await nomor(s, 'BKT');
   const total = sum(d.rincian, (r) => r.nilai);
   const pajak = sum(d.bukti ?? [], (b) => sum(b.pajak ?? [], (x) => x.nilai));
-  await cekSaldoCukup(s, d.kas, tgl, total - pajak);
+  if (!d.nonKas) await cekSaldoCukup(s, d.kas, tgl, total - pajak);
+  const kasCair = d.nonKas ? null : d.kas;
   const bln = bulanDari(tgl);
   const L: Ledger[] = [];
   const keg = d.jenis === 'PEMBIAYAAN' ? undefined : d.kdKeg;
@@ -324,7 +371,7 @@ export async function cairkanSpp(s: Sesi, id: string, tgl: string) {
     d.bukti.forEach((b, i) => {
       L.push({
         id: `${id}_c${i}`, tgl, bulan: bln, noBukti: b.noBukti || noBukti, uraian: `${b.uraian} (${b.penerima})`,
-        jenis: d.jenis === 'PEMBIAYAAN' ? 'PEMBIAYAAN_KELUAR' : 'BELANJA', kas: d.kas, masuk: 0, keluar: b.nilai,
+        jenis: d.jenis === 'PEMBIAYAAN' ? 'PEMBIAYAAN_KELUAR' : 'BELANJA', kas: kasCair, masuk: 0, keluar: b.nilai,
         kdKeg: keg, kdRek: b.kdRek, sumberDana: b.sumberDana, refType: 'spp', refId: id, realisasi: b.nilai,
       });
       (b.pajak ?? []).filter((x) => x.nilai > 0).forEach((x, j) => {
@@ -600,6 +647,8 @@ export async function cekTutupBuku(s: Sesi): Promise<{ level: 'error' | 'warning
   const pajak = sum(Object.values(saldoPajak(ledger)), (x) => x) + (awal?.utangPajak ?? 0);
   if (pajak) out.push({ level: 'warning', pesan: `Pajak ${pajak.toLocaleString('id-ID')} belum disetor; dibawa sebagai utang pajak tahun ${s.ctx.ta + 1}.` });
   if ((await list<Jurnal>(s, 'jurnal')).some((j) => !j.posted)) out.push({ level: 'error', pesan: 'Masih ada jurnal yang belum diposting.' });
+  const swd = sum(Object.values(saldoSwadaya(ledger)), (x) => x);
+  if (swd) out.push({ level: 'warning', pesan: `Swadaya non-kas ${swd.toLocaleString('id-ID')} belum dibelanjakan; tercatat sebagai persediaan dan tidak ikut SiLPA.` });
   return out;
 }
 

@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { terbilang } from './format';
 import {
-  jurnalDariLedger, lraPerRek, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, totalAnggaran,
+  hitungNeraca, jurnalDariLedger, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
+  realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
 } from './keuangan';
 import * as L from './layanan';
 import { taCol, type Ctx } from './paths';
 import { DEMO_PEMDA, isiContohApbdes, seedDemo } from './seed';
 import { createLocalStore } from './store/local';
 import type { DataStore } from './store/types';
-import type { Jurnal, Ledger, Posting, RincianAnggaran, SaldoAwal, TutupBuku } from './types';
+import type { Jurnal, Ledger, Penerimaan, Posting, RincianAnggaran, SaldoAwal, TutupBuku } from './types';
 
 const TA = 2026;
 const ctx: Ctx = { pemdaId: DEMO_PEMDA, desaId: 'desa01', ta: TA };
@@ -137,6 +138,150 @@ describe('Penatausahaan', () => {
 
   it('jurnal manual harus seimbang', async () => {
     await expect(L.simpanJurnal(s, { tgl: `${TA}-03-01`, uraian: 'x', baris: [{ akun: '1.1.1.01', debet: 10, kredit: 0 }, { akun: '3.1.1.01', debet: 0, kredit: 9 }] })).rejects.toThrow(/seimbang/);
+  });
+});
+
+describe('Swadaya non-kas dan setor tunai (F-14)', () => {
+  const rab = (harga: number) => [{ uraian: 'Swadaya', volume: 1, satuan: 'Paket', harga }];
+  beforeEach(async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: false });
+    await L.simpanRincian(s, { kelompok: 'PENDAPATAN', kdRek: '4.1.3.01', sumberDana: 'SWD', rab: rab(5_000_000), rak: [5_000_000, ...Array(11).fill(0)] });
+    await L.simpanRincian(s, { kelompok: 'BELANJA', kdKeg: '2.3.10', kdRek: '5.3.5.01', sumberDana: 'SWD', rab: rab(5_000_000), rak: [5_000_000, ...Array(11).fill(0)] });
+    await L.postingApbdes(s, { jenis: 'AWAL', tgl: `${TA}-01-05`, dasarHukum: '1 Tahun 2026' }, []);
+  });
+  const sppSwadaya = (nilai: number, extra: Record<string, unknown> = {}) => L.simpanSpp(s, {
+    tgl: `${TA}-01-20`, jenis: 'DEFINITIF', kdKeg: '2.3.10', uraian: 'Tenaga gotong royong', kas: 'BANK', nonKas: true,
+    rincian: [{ kdRek: '5.3.5.01', sumberDana: 'SWD', nilai }],
+    bukti: [{ id: 'b1', noBukti: 'SW-1', tgl: `${TA}-01-20`, penerima: 'Warga Dusun I', uraian: 'Tenaga', kdRek: '5.3.5.01', sumberDana: 'SWD', nilai, pajak: [] }],
+    ...extra,
+  }, false);
+
+  it('mencatat realisasi tanpa mengubah kas; neraca tetap seimbang', async () => {
+    await expect(L.simpanPenerimaan(s, { tgl: `${TA}-01-10`, kdRek: '4.2.3.01', sumberDana: 'ADD', uraian: 'x', nilai: 1, kas: 'BANK', nonKas: true })).rejects.toThrow(/Swadaya/);
+    await expect(sppSwadaya(1_000_000)).rejects.toThrow(/tidak cukup/);
+    await L.simpanPenerimaan(s, { tgl: `${TA}-01-10`, kdRek: '4.1.3.01', sumberDana: 'SWD', uraian: 'Swadaya tenaga warga', nilai: 5_000_000, kas: 'TUNAI', nonKas: true });
+    const kasAwal = saldoKas(await ledger(), await awal());
+    expect(saldoSwadaya(await ledger()).SWD).toBe(5_000_000);
+    await expect(sppSwadaya(6_000_000)).rejects.toThrow();
+    const spp = await sppSwadaya(3_000_000);
+    await L.verifikasiSpp(s, spp.id, true);
+    await L.setujuiSpp(s, spp.id, true);
+    await L.cairkanSpp(s, spp.id, `${TA}-01-21`);
+    const led = await ledger();
+    expect(saldoKas(led, await awal())).toEqual(kasAwal);
+    expect(saldoSwadaya(led).SWD).toBe(2_000_000);
+    expect(silpaPerSumberDana(led).SWD ?? 0).toBe(0);
+    // Jurnal non-kas lewat akun persediaan swadaya, tetap seimbang.
+    for (const l of led.filter((x) => x.sumberDana === 'SWD')) {
+      const j = jurnalDariLedger(l);
+      expect(j.every((b) => b.akun)).toBe(true);
+    }
+    const n = hitungNeraca(led, await awal());
+    expect(n.persediaan).toBe(2_000_000);
+    expect(n.kekayaanBersih - neracaAwal(await awal()).kekayaanBersih).toBe(surplusKekayaan(led).perubahan);
+    // Penerimaan swadaya yang sudah terpakai tidak bisa dihapus.
+    const t = (await store.list<{ id: string; nonKas?: boolean }>(taCol(ctx, 'penerimaan'))).find((x) => x.nonKas)!;
+    await expect(L.hapusTransaksi(s, 'penerimaan', t.id)).rejects.toThrow(/tidak cukup/);
+  });
+
+  it('SPP non-kas hanya definitif dan tanpa pajak', async () => {
+    await L.simpanPenerimaan(s, { tgl: `${TA}-01-10`, kdRek: '4.1.3.01', sumberDana: 'SWD', uraian: 'Swadaya', nilai: 5_000_000, kas: 'TUNAI', nonKas: true });
+    await expect(sppSwadaya(1_000_000, { bukti: [{ id: 'b1', noBukti: 'x', tgl: `${TA}-01-20`, penerima: 'A', uraian: 'x', kdRek: '5.3.5.01', sumberDana: 'SWD', nilai: 1_000_000, pajak: [{ jenis: 'PPH21', nilai: 10 }] }] })).rejects.toThrow(/pajak/);
+  });
+
+  it('setor tunai ke bank memindah saldo tunai', async () => {
+    await L.simpanPenerimaan(s, { tgl: `${TA}-01-10`, kdRek: '4.2.3.01', sumberDana: 'ADD', uraian: 'ADD tunai', nilai: 2_000_000, kas: 'TUNAI' });
+    const k0 = saldoKas(await ledger(), await awal());
+    await L.simpanMutasi(s, { tgl: `${TA}-01-11`, dari: 'TUNAI', ke: 'BANK', nilai: 2_000_000, uraian: 'Setor tunai', noSlip: 'SLIP-1' });
+    const k1 = saldoKas(await ledger(), await awal());
+    expect(k1.TUNAI).toBe(k0.TUNAI - 2_000_000);
+    expect(k1.BANK).toBe(k0.BANK + 2_000_000);
+    await expect(L.simpanMutasi(s, { tgl: `${TA}-01-12`, dari: 'TUNAI', ke: 'BANK', nilai: 1, uraian: 'x' })).rejects.toThrow();
+  });
+});
+
+describe('Dana Desa per tahap (F-12)', () => {
+  it('penerimaan Dana Desa wajib bertahap', async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: true });
+    await expect(L.simpanPenerimaan(s, { tgl: `${TA}-04-10`, kdRek: '4.2.1.01', sumberDana: 'DDS', uraian: 'DD', nilai: 320_000_000, kas: 'BANK' })).rejects.toThrow(/tahap/);
+    await L.simpanPenerimaan(s, { tgl: `${TA}-04-10`, kdRek: '4.2.1.01', sumberDana: 'DDS', uraian: 'DD tahap I', nilai: 320_000_000, kas: 'BANK', tahap: 1 });
+    const p = (await store.list<Penerimaan>(taCol(ctx, 'penerimaan'))).find((x) => x.kdRek === '4.2.1.01')!;
+    expect(p.tahap).toBe(1);
+  });
+
+  it('penyerapan masuk ke tahap terakhir yang sudah disalurkan', () => {
+    const pen = (tgl: string, kdRek: string, nilai: number, tahap?: number) => ({ id: tgl + kdRek, noBukti: '', tgl, kdRek, sumberDana: 'DDS', uraian: '', nilai, kas: 'BANK', tahap }) as Penerimaan;
+    const bel = (tgl: string, nilai: number) => ({ id: tgl, tgl, bulan: Number(tgl.slice(5, 7)), noBukti: '', uraian: '', jenis: 'BELANJA', kas: 'BANK', masuk: 0, keluar: nilai, kdRek: '5.2.1.06', kdKeg: '2.2.02', sumberDana: 'DDS', refType: 'spp', refId: 'x', realisasi: nilai }) as Ledger;
+    const rows = realisasiDdPerTahap(
+      [bel(`${TA}-02-01`, 5), bel(`${TA}-04-15`, 100), bel(`${TA}-05-01`, 50), bel(`${TA}-07-01`, 200)],
+      [pen(`${TA}-01-06`, '6.1.1.01', 20), pen(`${TA}-04-10`, '4.2.1.01', 320, 1), pen(`${TA}-06-20`, '4.2.1.01', 320, 2)],
+    );
+    expect(rows.map((r) => [r.tahap, r.salur, r.serapan])).toEqual([[0, 20, 5], [1, 320, 150], [2, 320, 200]]);
+    expect(rows.at(-1)!.salurKumulatif).toBe(660);
+    expect(rows.at(-1)!.serapanKumulatif).toBe(355);
+  });
+});
+
+describe('Pembiayaan (F-10)', () => {
+  it('pencairan dana cadangan dan hasil penjualan kekayaan dibatasi saldonya', async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: false, transaksi: false });
+    const rab = (h: number) => [{ uraian: 'x', volume: 1, satuan: 'Paket', harga: h }];
+    await L.simpanRincian(s, { kelompok: 'PEMBIAYAAN1', kdRek: '6.1.2.01', sumberDana: 'PBY', rab: rab(10_000_000), rak: [10_000_000, ...Array(11).fill(0)] });
+    await L.simpanRincian(s, { kelompok: 'PEMBIAYAAN1', kdRek: '6.1.3.01', sumberDana: 'PBY', rab: rab(5_000_000), rak: [5_000_000, ...Array(11).fill(0)] });
+    await L.postingApbdes(s, { jenis: 'AWAL', tgl: `${TA}-01-05`, dasarHukum: '1' }, []);
+    const cair = { tgl: `${TA}-01-10`, kdRek: '6.1.2.01', sumberDana: 'PBY', uraian: 'Pencairan dana cadangan', nilai: 10_000_000, kas: 'BANK' as const };
+    await expect(L.simpanPenerimaan(s, cair)).rejects.toThrow(/saldo dana cadangan/);
+    await L.simpanSaldoAwal(s, { ...(await awal())!, danaCadangan: 15_000_000 });
+    await L.simpanPenerimaan(s, cair);
+    const jual = { tgl: `${TA}-10-10`, kdRek: '6.1.3.01', sumberDana: 'PBY', uraian: 'Penjualan saham BUM Desa', nilai: 5_000_000, kas: 'BANK' as const };
+    await expect(L.simpanPenerimaan(s, jual)).rejects.toThrow(/penyertaan modal/);
+    // Penyertaan modal BUM Desa lewat SPP Pembiayaan.
+    const spp = await L.simpanSpp(s, {
+      tgl: `${TA}-09-01`, jenis: 'PEMBIAYAAN', uraian: 'Penyertaan modal BUM Desa', kas: 'BANK',
+      rincian: [{ kdRek: '6.2.2.01', sumberDana: 'DDS', nilai: 20_000_000 }],
+      bukti: [{ id: 'b', noBukti: 'PM-1', tgl: `${TA}-09-01`, penerima: 'BUM Desa Maju Bersama', uraian: 'Penyertaan modal', kdRek: '6.2.2.01', sumberDana: 'DDS', nilai: 20_000_000, pajak: [] }],
+    }, false);
+    await L.verifikasiSpp(s, spp.id, true);
+    await L.setujuiSpp(s, spp.id, true);
+    await L.cairkanSpp(s, spp.id, `${TA}-09-02`);
+    await L.simpanPenerimaan(s, jual);
+    const sp = saldoPembiayaan(await ledger(), await awal());
+    expect(sp.cadangan).toEqual({ awal: 15_000_000, tambah: 0, kurang: 10_000_000, akhir: 5_000_000 });
+    expect(sp.modal).toEqual({ awal: 0, tambah: 20_000_000, kurang: 5_000_000, akhir: 15_000_000 });
+    const n = hitungNeraca(await ledger(), await awal());
+    expect(n.danaCadangan).toBe(5_000_000);
+    expect(n.investasi).toBe(15_000_000);
+  });
+});
+
+describe('Pagu indikatif, RKP, dan APBDes (F-09)', () => {
+  const rinc = [
+    { kelompok: 'PENDAPATAN' as const, sumberDana: 'DDS', nilai: 800 },
+    { kelompok: 'BELANJA' as const, kdKeg: '2.3.10', sumberDana: 'DDS', nilai: 500 },
+    { kelompok: 'BELANJA' as const, kdKeg: '1.1.01', sumberDana: 'ADD', nilai: 100 },
+  ];
+  it('kegiatan di luar RKP dan pendapatan melebihi pagu terdeteksi', () => {
+    const m = validasiPerencanaan(rinc, [{ jenis: 'KEGIATAN', kdKeg: '2.3.10' }], [{ id: 'DDS', sumberDana: 'DDS', nilai: 700 }], true);
+    expect(m.map((x) => x.level)).toEqual(['error', 'error']);
+    expect(m[0].pesan).toMatch(/1\.1\.01/);
+    expect(m[1].pesan).toMatch(/melebihi pagu/);
+    expect(validasiPerencanaan(rinc, [{ jenis: 'KEGIATAN', kdKeg: '2.3.10' }, { jenis: 'KEGIATAN', kdKeg: '1.1.01' }], [{ id: 'DDS', sumberDana: 'DDS', nilai: 800 }], true)).toEqual([]);
+    expect(validasiPerencanaan(rinc, [], [], false)).toEqual([]);
+    expect(rkpPerSumberDana([{ biaya: 300, sumberDana: 'DDS' }, { biaya: 50, sumberDana: 'ADD' }], [{ id: 'DDS', sumberDana: 'DDS', nilai: 700 }]))
+      .toEqual([{ sumberDana: 'ADD', pagu: 0, rkp: 50 }, { sumberDana: 'DDS', pagu: 700, rkp: 300 }]);
+  });
+
+  it('posting awal ditolak bila kontrol RKP aktif dan kegiatan belum di RKP', async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: false });
+    const awalTahun = { jenis: 'AWAL' as const, tgl: `${TA}-01-05`, dasarHukum: '1' };
+    await expect(L.postingApbdes(s, awalTahun, [], true)).rejects.toThrow(/tidak ada di RKP/);
+    const keg = [...new Set((await store.list<RincianAnggaran>(taCol(ctx, 'rincian'))).filter((r) => r.kdKeg).map((r) => r.kdKeg!))];
+    await store.write(keg.map((k) => ({ type: 'set' as const, path: `${taCol(ctx, 'rkp')}/${k}`, data: { jenis: 'KEGIATAN', kdKeg: k, uraian: k, biaya: 1 } })));
+    await store.set(`${taCol(ctx, 'paguIndikatif')}/DDS`, { sumberDana: 'DDS', nilai: 100 });
+    await expect(L.postingApbdes(s, awalTahun, [], true)).rejects.toThrow(/melebihi pagu/);
+    await store.set(`${taCol(ctx, 'paguIndikatif')}/DDS`, { sumberDana: 'DDS', nilai: 800_000_000 });
+    const r = await L.postingApbdes(s, awalTahun, [], true);
+    expect(r.posting.no).toBe(1);
   });
 });
 

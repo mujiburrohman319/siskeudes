@@ -6,12 +6,12 @@ import DnModal from '../../components/DnModal';
 import { DateInput, KasSelect, MoneyInput, StatusTag, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { BULAN, bulanDari, hariIni, sum, tglID } from '../../lib/format';
-import { cmpKode, keyRinci, komitmenSpp, nomorUrutSpp, sisaPagu } from '../../lib/keuangan';
+import { cmpKode, keyRinci, komitmenSpp, nomorUrutSpp, peringatanSppAdd, sisaPagu } from '../../lib/keuangan';
 import * as L from '../../lib/aksi';
 import { cetakLaporan } from '../../lib/laporan/cetak';
 import { Link } from 'react-router-dom';
 import { useAnggaran, useDesaCol, useTa } from '../../lib/useTa';
-import type { BuktiPengeluaran, JenisKas, JenisSpp, KegiatanAnggaran, Pengembalian, Perangkat, Spp, SppRincian, StatusSpp, Temuan } from '../../lib/types';
+import type { BuktiPengeluaran, Ledger, JenisKas, JenisSpp, KegiatanAnggaran, Pengembalian, Perangkat, Spp, SppRincian, StatusSpp, Temuan } from '../../lib/types';
 
 const JENIS: Record<JenisSpp, string> = { PANJAR: 'Panjar', DEFINITIF: 'Definitif', PEMBIAYAAN: 'Pembiayaan' };
 
@@ -35,6 +35,12 @@ function FormSpp({ draft, setDraft, spps, onClose }: { draft: Draft; setDraft: (
   const { data: pengembalian } = useTa<Pengembalian>('pengembalian');
   const { data: perangkat } = useDesaCol<Perangkat>('perangkat');
   const [bukaDn, setBukaDn] = useState(false);
+  const { data: ledger } = useTa<Ledger>('ledger');
+  // PMK 82/2026 Pasal 6 ayat (2): ADD dari pusat diprioritaskan untuk Penghasilan Tetap.
+  const warnAdd = useMemo(() => (posting ? peringatanSppAdd({
+    rincian: Object.entries(draft.nilai).map(([k, nilai]) => { const [kdRek, sumberDana] = k.split('|'); return { kdRek, sumberDana, nilai: Number(nilai) || 0 }; }),
+    tgl: draft.tgl || hariIni(), anggaran: posting.rincian, ledger,
+  }) : null), [posting, draft.nilai, draft.tgl, ledger]);
   const kom = useMemo(() => komitmenSpp(spps, pengembalian, draft.id), [spps, pengembalian, draft.id]);
   const keg = draft.jenis === 'PEMBIAYAAN' ? undefined : draft.kdKeg;
 
@@ -107,6 +113,7 @@ function FormSpp({ draft, setDraft, spps, onClose }: { draft: Draft; setDraft: (
             bukti: [...draft.bukti.filter((b) => `${b.kdRek}|${b.sumberDana}` !== key), ...bukti],
           })} />
       )}
+      {warnAdd && <Alert style={{ marginTop: 12 }} type="warning" showIcon message="Prioritas Penghasilan Tetap" description={warnAdd} />}
       {draft.kas === 'NONKAS' && <Alert style={{ marginTop: 12 }} type="info" showIcon message="SPP non-kas: belanja dari swadaya barang/tenaga yang sudah dicatat di Penerimaan (non-kas). Tidak mengurangi kas dan tidak dipungut pajak." />}
       {draft.jenis === 'PANJAR' && <Alert style={{ marginTop: 12 }} type="info" showIcon message="SPP Panjar: bukti dilengkapi saat SPJ setelah panjar dicairkan." />}
     </Modal>

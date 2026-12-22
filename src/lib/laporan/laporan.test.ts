@@ -33,6 +33,19 @@ async function data(): Promise<DataLap> {
 }
 
 describe('laporan', () => {
+  it('realisasi ADD per jalur dan kebutuhan Penghasilan Tetap (R6, PMK 82/2026)', async () => {
+    const d = await data();
+    const l = buatLaporan('realisasiAdd', d, {});
+    const t = l.blok.find((b) => b.jenis === 'tabel') as { baris: { sel: unknown[] }[] };
+    expect(t.baris).toHaveLength(13);
+    expect(t.baris[12].sel.slice(1, 5)).toEqual([40_000_000, 60_000_000, 0, 100_000_000]);
+    const bku = buatLaporan('bku', d, { bulan: 1 });
+    expect(JSON.stringify(bku.blok)).toMatch(/ADD Pusat – potongan DAU bulanan/);
+    const k = buatLaporan('kebutuhanSiltap', d, {});
+    const tk = k.blok.find((b) => b.jenis === 'tabel') as { baris: { sel: unknown[] }[] };
+    expect(tk.baris.at(-1)!.sel).toEqual(['Jumlah', 6, 15_500_000, 186_000_000]);
+  });
+
   it('kuitansi beberapa SPP sekaligus dalam satu dokumen (F-20)', async () => {
     const d = await data();
     const ss = d.spp.filter((x) => x.bukti?.length).slice(0, 3);

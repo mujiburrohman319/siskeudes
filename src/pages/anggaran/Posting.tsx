@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { DateInput, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { hariIni, tglID } from '../../lib/format';
-import { statusKegiatanWajib, validasiPerencanaan, validasiPosting } from '../../lib/keuangan';
+import { statusKegiatanWajib, validasiPerencanaan, validasiPosting, peringatanAdd } from '../../lib/keuangan';
 import * as L from '../../lib/aksi';
 import { useAnggaran, useTa } from '../../lib/useTa';
 import type { JenisPosting, PaguIndikatif, Posting as TPosting, RincianAnggaran, RkpKegiatan } from '../../lib/types';
@@ -12,7 +12,7 @@ import type { JenisPosting, PaguIndikatif, Posting as TPosting, RincianAnggaran,
 const JENIS: Record<JenisPosting, string> = { AWAL: 'Awal Tahun (Perdes APBDes)', PERGESERAN: 'Pergeseran (Perkades)', PERUBAHAN: 'Perubahan (Perdes Perubahan APBDes)' };
 
 export default function Posting() {
-  const { sesi, konfig, kegiatanMap, hak, readOnly } = useApp();
+  const { sesi, konfig, kegiatanMap, hak, readOnly, desa } = useApp();
   const aksi = useAksi();
   const nav = useNavigate();
   const [form] = Form.useForm();
@@ -25,6 +25,8 @@ export default function Posting() {
     const j = jenis ?? (posting ? 'PERGESERAN' : 'AWAL');
     return [...validasiPosting(rincian, konfig.kegiatanWajib, j, postings.length > 0), ...validasiPerencanaan(rincian, rkp, pagu, !!konfig.kontrolRkp && j === 'AWAL')];
   }, [rincian, konfig, jenis, posting, postings.length, rkp, pagu]);
+  // PMK 82/2026: peringatan ADD (tidak memblokir posting).
+  const warnAdd = useMemo(() => peringatanAdd({ rincian, pagu: konfig.paguAdd?.find((x) => x.desaId === desa?.id) }), [rincian, konfig, desa]);
   const wajib = statusKegiatanWajib(rincian, konfig.kegiatanWajib);
   const ro = readOnly || !hak('posting', 'tambah');
 
@@ -41,6 +43,7 @@ export default function Posting() {
           <Card title="Posting APBDes">
             <Typography.Paragraph type="secondary">Posting mengunci salinan anggaran sebagai dasar pelaksanaan (SPP, pencairan, laporan). Perubahan berikutnya dilakukan lewat Pergeseran atau Perubahan.</Typography.Paragraph>
             {masalah.map((m, i) => <Alert key={i} style={{ marginBottom: 6 }} type={m.level} showIcon message={m.pesan} />)}
+            {warnAdd.map((w) => <Alert key={w} style={{ marginBottom: 6 }} type="warning" showIcon message={`ADD (PMK 82/2026): ${w}`} />)}
             {masalah.some((m) => m.pesan.startsWith('RAK ') || m.pesan.includes('Cek RAB vs RAK')) && <Button style={{ marginBottom: 6 }} onClick={() => nav('/anggaran/rak?cek=1')}>Buka Cek RAB vs RAK</Button>}
             {!masalah.length && <Alert style={{ marginBottom: 6 }} type="success" showIcon message="Rancangan anggaran siap diposting." />}
             <Form form={form} layout="vertical" disabled={ro} onFinish={kirim} initialValues={{ jenis: posting ? 'PERGESERAN' : 'AWAL', tgl: hariIni() }} style={{ marginTop: 12 }}>

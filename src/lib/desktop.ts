@@ -321,7 +321,7 @@ export async function imporKeDesa(
       lapor(`Penerimaan ${p.noBukti}`);
       const dd = p.kdRek === '4.2.1' || p.kdRek.startsWith('4.2.1.');
       const tahap = dd ? Math.min(3, ++tahapDd) : undefined;
-      await coba(`Penerimaan ${p.noBukti} (${p.kdRek})`, 'penerimaan', () => A.simpanPenerimaan(s, { ...p, tahap }));
+      await coba(`Penerimaan ${p.noBukti} (${p.kdRek})`, 'penerimaan', () => A.simpanPenerimaan(s, { ...p, tahap, jalurAdd: p.kdRek.startsWith('4.2.3') ? 'KABUPATEN' : undefined }));
     } })),
     ...h.spp.map((x): Ev => ({ tgl: x.tglCair ?? x.tgl, urut: 1, jalan: async () => {
       lapor(`SPP ${x.noSpp}`);

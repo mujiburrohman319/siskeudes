@@ -1,8 +1,8 @@
 // Logika keuangan murni (tanpa I/O) — mudah diuji.
-import { AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR, AKUN_SURPLUS, AKUN_SWADAYA, KD_SILPA, REK_DANA_DESA, SD_DANA_DESA } from './referensi';
+import { AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR, AKUN_SURPLUS, AKUN_SWADAYA, KD_SILPA, REK_ADD, REK_DANA_DESA, REK_SILTAP, SD_DANA_DESA, TA_PMK_82 } from './referensi';
 import type {
   JenisKas, JenisPajak, JurnalBaris, KelompokAnggaran, Ledger, Neraca, Penerimaan, Pengembalian, PenutupanKas, Posting,
-  PaguIndikatif, RincianAnggaran, RkpKegiatan, SaldoAwal, SnapshotRincian, Spp,
+  PaguIndikatif, RincianAnggaran, RkpKegiatan, SaldoAwal, SnapshotRincian, Spp, JalurAdd, PaguAddDesa, Perangkat,
 } from './types';
 import { bulanDari, sum } from './format';
 
@@ -548,6 +548,8 @@ export interface RingkasanRealisasi {
   /** Realisasi belanja per bulan (indeks 0 = Januari). */
   belanjaBulanan: number[];
   kas: { bank: number; tunai: number };
+  /** Pendapatan ADD diterima per jalur (PMK 82/2026); tidak ada pada ringkasan lama. */
+  add?: Record<JalurAdd, number>;
 }
 
 const ar0 = (): AR => ({ a: 0, r: 0 });
@@ -559,6 +561,7 @@ class Akumulator {
   bidang = new Map<string, { kode: string } & AR>();
   belanjaBulanan = Array(12).fill(0) as number[];
   kas = { bank: 0, tunai: 0 };
+  add: Record<JalurAdd, number> = { PUSAT_DAU: 0, KABUPATEN: 0, PUSAT_SANKSI: 0 };
   sdOf(k: string) {
     let x = this.sd.get(k);
     if (!x) this.sd.set(k, (x = { kode: k, pendapatan: ar0(), belanja: ar0() }));
@@ -574,7 +577,7 @@ class Akumulator {
       sampaiBulan, kelompok: this.kelompok,
       sumberDana: [...this.sd.values()].sort((a, b) => a.kode.localeCompare(b.kode)),
       bidang: [...this.bidang.values()].sort((a, b) => cmpKode(a.kode, b.kode)),
-      belanjaBulanan: this.belanjaBulanan, kas: this.kas,
+      belanjaBulanan: this.belanjaBulanan, kas: this.kas, add: this.add,
     };
   }
 }
@@ -595,6 +598,7 @@ export function ringkasanRealisasi(snapshot: SnapshotRincian[], ledger: Ledger[]
     const kel = kelompokDariRek(l.kdRek);
     tambah(kel, l.kdKeg, l.sumberDana, 'r', l.realisasi);
     if (kel === 'BELANJA') g.belanjaBulanan[l.bulan - 1] += l.realisasi;
+    if (adalahAdd(l.kdRek)) g.add[jalurDari(l)] += l.realisasi;
   }
   const kas = saldoKas(ledger, awal, sampaiBulan >= 12 ? undefined : `${ta}-${String(sampaiBulan).padStart(2, '0')}-31`);
   g.kas = { bank: kas.BANK, tunai: kas.TUNAI };
@@ -623,6 +627,7 @@ export function gabungRingkasan(daftar: RingkasanRealisasi[]): RingkasanRealisas
     for (const v of d.bidang) add(g.bidangOf(v.kode), v);
     d.belanjaBulanan.forEach((v, i) => { g.belanjaBulanan[i] += v; });
     g.kas.bank += d.kas.bank; g.kas.tunai += d.kas.tunai;
+    if (d.add) for (const k of JALUR_ADD) g.add[k] += d.add[k] ?? 0;
   }
   return g.hasil(daftar.length ? Math.min(...daftar.map((d) => d.sampaiBulan)) : 12);
 }
@@ -686,4 +691,111 @@ export function sppSebelum(daftar: Spp[], s: Spp): Spp[] {
     const [tx, nx, nox] = urut(x);
     return tx < t || (tx === t && (nx < n || (nx === n && nox < no)));
   });
+}
+
+// ===================== ALOKASI DANA DESA (PMK 82/2026) =====================
+
+export const JALUR_ADD: JalurAdd[] = ['PUSAT_DAU', 'KABUPATEN', 'PUSAT_SANKSI'];
+export const JALUR_ADD_LABEL: Record<JalurAdd, string> = {
+  PUSAT_DAU: 'Pusat – potongan DAU bulanan',
+  KABUPATEN: 'Kabupaten/kota',
+  PUSAT_SANKSI: 'Pusat – potongan sanksi DAU/DBH',
+};
+export const adalahAdd = (kdRek?: string) => !!kdRek && (kdRek === REK_ADD || kdRek.startsWith(`${REK_ADD}.`));
+export const adalahSiltap = (kdRek?: string) => !!kdRek && REK_SILTAP.includes(kdRek);
+/** Mulai TA 2027 jalur penyaluran ADD wajib dipilih saat mencatat penerimaan. */
+export const jalurAddWajib = (ta: number) => ta >= TA_PMK_82;
+/** Penerimaan ADD tanpa jalur (data sebelum PMK 82/2026) dianggap dari kabupaten. */
+const jalurDari = (l: Pick<Ledger, 'jalurAdd'>): JalurAdd => l.jalurAdd ?? 'KABUPATEN';
+const dariPusat = (j: JalurAdd) => j !== 'KABUPATEN';
+
+export interface BarisAddBulan {
+  bulan: number;
+  terima: Record<JalurAdd, number>;
+  /** Realisasi Penghasilan Tetap bulan ini (5.1.1.01 + 5.1.2.01). */
+  siltap: number;
+  /** ADD dari pusat kumulatif dikurangi Penghasilan Tetap kumulatif: negatif = siltap ikut dibayar dari ADD kabupaten/sumber lain. */
+  sisaPusatKumulatif: number;
+}
+
+/** Penerimaan ADD per jalur dan pembayaran Penghasilan Tetap per bulan (laporan prioritas siltap, PMK 82/2026 Pasal 6 ayat 2). */
+export function realisasiAddPerBulan(ledger: Ledger[]): BarisAddBulan[] {
+  const rows: BarisAddBulan[] = Array.from({ length: 12 }, (_, i) => ({ bulan: i + 1, terima: { PUSAT_DAU: 0, KABUPATEN: 0, PUSAT_SANKSI: 0 }, siltap: 0, sisaPusatKumulatif: 0 }));
+  for (const l of ledger) {
+    if (!l.realisasi || l.bulan < 1 || l.bulan > 12) continue;
+    if (adalahAdd(l.kdRek)) rows[l.bulan - 1].terima[jalurDari(l)] += l.realisasi;
+    else if (adalahSiltap(l.kdRek)) rows[l.bulan - 1].siltap += l.realisasi;
+  }
+  let sisa = 0;
+  for (const r of rows) { sisa += r.terima.PUSAT_DAU + r.terima.PUSAT_SANKSI - r.siltap; r.sisaPusatKumulatif = sisa; }
+  return rows;
+}
+
+const rpx = (n: number) => `Rp ${n.toLocaleString('id-ID')}`;
+
+/**
+ * Peringatan ADD (tidak memblokir): siltap bukan dari ADD, anggaran ADD ≠ pagu Perbup, anggaran siltap > ADD,
+ * dan kelebihan salur (realisasi ADD > anggaran; kiriman pusat > bagian pusat, Pasal 5 ayat 7).
+ */
+export function peringatanAdd(o: { rincian: SnapshotRincian[]; ledger?: Ledger[]; pagu?: PaguAddDesa | null }): string[] {
+  const out: string[] = [];
+  const siltap = o.rincian.filter((r) => r.kelompok === 'BELANJA' && adalahSiltap(r.kdRek));
+  for (const r of siltap.filter((x) => x.sumberDana !== 'ADD')) {
+    out.push(`Penghasilan Tetap ${r.kdRek} (kegiatan ${r.kdKeg ?? '-'}) dianggarkan dari sumber dana ${r.sumberDana}. PMK 82/2026 Pasal 1 angka 20: Penghasilan Tetap dianggarkan dari ADD.`);
+  }
+  const angAdd = sum(o.rincian.filter((r) => r.kelompok === 'PENDAPATAN' && adalahAdd(r.kdRek)), (r) => r.nilai);
+  const angSiltap = sum(siltap, (r) => r.nilai);
+  if (o.pagu && o.pagu.pagu !== angAdd) {
+    out.push(`Anggaran pendapatan ADD ${rpx(angAdd)} berbeda dengan pagu ADD menurut Perbup ${rpx(o.pagu.pagu)} (selisih ${rpx(angAdd - o.pagu.pagu)}).`);
+  }
+  if (angSiltap > angAdd && angAdd > 0) {
+    out.push(`Anggaran Penghasilan Tetap ${rpx(angSiltap)} melebihi anggaran pendapatan ADD ${rpx(angAdd)}.`);
+  }
+  if (o.ledger) {
+    const t = { PUSAT_DAU: 0, KABUPATEN: 0, PUSAT_SANKSI: 0 } as Record<JalurAdd, number>;
+    for (const l of o.ledger) if (l.realisasi && adalahAdd(l.kdRek)) t[jalurDari(l)] += l.realisasi;
+    const total = t.PUSAT_DAU + t.KABUPATEN + t.PUSAT_SANKSI;
+    if (total > angAdd) {
+      out.push(`ADD diterima ${rpx(total)} melebihi anggaran ${rpx(angAdd)} sebesar ${rpx(total - angAdd)} (pusat potongan DAU ${rpx(t.PUSAT_DAU)}, kabupaten ${rpx(t.KABUPATEN)}, pusat sanksi ${rpx(t.PUSAT_SANKSI)}). Tampung di APBDes Perubahan (PMK 82/2026 Pasal 20) atau konfirmasi ke kabupaten bahwa kelebihan diperhitungkan pada penyaluran berikutnya (Pasal 5 ayat 7).`);
+    }
+    if (o.pagu?.paguPusat && t.PUSAT_DAU > o.pagu.paguPusat) {
+      out.push(`ADD dari potongan DAU ${rpx(t.PUSAT_DAU)} melebihi bagian pusat setahun ${rpx(o.pagu.paguPusat)}; kelebihan diperhitungkan kabupaten (PMK 82/2026 Pasal 5 ayat 7).`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Peringatan SPP (F-28): SPP non-siltap yang memakai ADD sementara Penghasilan Tetap s.d. bulan SPP belum dibayar
+ * sesuai RAK, padahal ADD dari pusat sudah masuk. ADD dari pusat diprioritaskan untuk Penghasilan Tetap (Pasal 6 ayat 2).
+ */
+export function peringatanSppAdd(o: { rincian: { kdRek: string; sumberDana: string; nilai: number }[]; tgl: string; anggaran: SnapshotRincian[]; ledger: Ledger[] }): string | null {
+  if (!o.rincian.some((r) => r.sumberDana === 'ADD' && !adalahSiltap(r.kdRek) && r.nilai > 0)) return null;
+  const bln = bulanDari(o.tgl);
+  const rakSiltap = sum(o.anggaran.filter((r) => r.kelompok === 'BELANJA' && adalahSiltap(r.kdRek)), (r) => sum((r.rak ?? []).slice(0, bln), (x) => x));
+  const L = o.ledger.filter((l) => l.tgl <= o.tgl && l.realisasi);
+  const bayar = sum(L.filter((l) => adalahSiltap(l.kdRek)), (l) => l.realisasi ?? 0);
+  const pusat = sum(L.filter((l) => adalahAdd(l.kdRek) && dariPusat(jalurDari(l))), (l) => l.realisasi ?? 0);
+  if (pusat <= 0 || bayar >= rakSiltap) return null;
+  return `Penghasilan Tetap s.d. bulan ini baru dibayar ${rpx(bayar)} dari rencana ${rpx(rakSiltap)}, sedangkan ADD dari pusat sudah masuk ${rpx(pusat)}. ADD dari pusat diprioritaskan untuk Penghasilan Tetap (PMK 82/2026 Pasal 6 ayat 2).`;
+}
+
+export type KategoriSiltap = 'KEPALA_DESA' | 'SEKRETARIS_DESA' | 'PERANGKAT';
+export const KATEGORI_SILTAP_LABEL: Record<KategoriSiltap, string> = { KEPALA_DESA: 'Kepala Desa', SEKRETARIS_DESA: 'Sekretaris Desa', PERANGKAT: 'Perangkat Desa lainnya' };
+export const kategoriSiltap = (jabatan: string): KategoriSiltap | null => {
+  const j = jabatan.trim().toLowerCase();
+  if (/^(kepala desa|kades|kepala kampung|kuwu|wali nagari|lurah desa)\b/.test(j) || j === 'kepala desa') return 'KEPALA_DESA';
+  if (/^(sekretaris desa|sekdes|carik)\b/.test(j)) return 'SEKRETARIS_DESA';
+  if (/\b(bpd|badan permusyawaratan)\b/.test(j)) return null;
+  return 'PERANGKAT';
+};
+
+/** Rekap kebutuhan Penghasilan Tetap dari data aparatur (bahan data Kemendagri, PMK 82/2026 Pasal 21). */
+export function kebutuhanSiltap(perangkat: Perangkat[]) {
+  const baris = (Object.keys(KATEGORI_SILTAP_LABEL) as KategoriSiltap[]).map((k) => {
+    const ps = perangkat.filter((p) => kategoriSiltap(p.jabatan) === k);
+    const bulan = sum(ps, (p) => p.siltap ?? 0);
+    return { kategori: k, jumlah: ps.length, bulan, tahun: bulan * 12, tanpaSiltap: ps.filter((p) => !p.siltap).length };
+  });
+  return { baris, jumlah: sum(baris, (b) => b.jumlah), bulan: sum(baris, (b) => b.bulan), tahun: sum(baris, (b) => b.tahun) };
 }

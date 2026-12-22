@@ -172,6 +172,10 @@ export interface KonfigurasiKab {
   kodeObjekPajak?: Partial<Record<'PPH21' | 'PPH22' | 'PPH23' | 'PPH4_2', string>>;
   /** Dasar hukum "Mengingat" pada batang tubuh Perdes/Perkades APBDes, satu per baris. */
   dasarHukumPerdes?: string[];
+  /** Pagu ADD per desa (PMK 82/2026), diisi admin kabupaten. */
+  paguAdd?: PaguAddDesa[];
+  /** Nomor Perbup/Perwali pembagian ADD. */
+  perbupAdd?: string;
   /** hakMenu[grup][menuKey][aksi] = false berarti tombol disembunyikan */
   hakMenu: Record<string, Record<string, Partial<Record<AksiMenu, boolean>>>>;
 }
@@ -389,7 +393,26 @@ export interface Penerimaan {
   nonKas?: boolean;
   /** Tahap penyaluran Dana Desa (1/2/3). */
   tahap?: number;
+  /** Jalur penyaluran ADD (PMK 82/2026 Pasal 5): wajib untuk rekening 4.2.3 mulai TA 2027. */
+  jalurAdd?: JalurAdd;
   lampiranUrl?: string;
+}
+
+/**
+ * Jalur penyaluran ADD menurut PMK 82/2026:
+ * PUSAT_DAU = potongan DAU bulanan RKUN → RKD, diprioritaskan untuk Penghasilan Tetap (Pasal 5 ayat 4, Pasal 6);
+ * KABUPATEN = sisa ADD bulanan RKUD → RKD (Pasal 5 ayat 5–6);
+ * PUSAT_SANKSI = potongan DAU/DBH karena kabupaten tidak memenuhi ADD minimal, RKUN → RKD (Pasal 16, 19).
+ */
+export type JalurAdd = 'PUSAT_DAU' | 'KABUPATEN' | 'PUSAT_SANKSI';
+
+/** Pagu ADD satu desa dari Perbup (Pasal 4) dan rincian potongan DAU dari keputusan DJPK (Pasal 6 ayat 7). */
+export interface PaguAddDesa {
+  desaId: string;
+  /** Pagu ADD desa setahun menurut peraturan bupati/wali kota. */
+  pagu: number;
+  /** Bagian ADD yang disalurkan langsung dari pusat (potongan DAU) setahun. */
+  paguPusat?: number;
 }
 
 export interface SetorPajak {
@@ -476,6 +499,8 @@ export interface Ledger {
   refId: string;
   /** realisasi anggaran (+) atau pengurang realisasi (-) untuk LRA */
   realisasi?: number;
+  /** Jalur penyaluran ADD (penerimaan 4.2.3). */
+  jalurAdd?: JalurAdd;
 }
 
 export interface SaldoAwal {

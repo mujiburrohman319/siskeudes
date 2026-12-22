@@ -91,7 +91,7 @@ export async function isiContohApbdes(store: DataStore, ctx: Ctx, oleh: string, 
   };
   // Pendapatan (Rp 1,23 M)
   await add('PENDAPATAN', '4.2.1.01', 'DDS', rab('Dana Desa', 1, 'Tahun', 800_000_000), undefined, [0, 0, 0, 320_000_000, 0, 320_000_000, 0, 0, 160_000_000, 0, 0, 0]);
-  await add('PENDAPATAN', '4.2.3.01', 'ADD', rab('Alokasi Dana Desa', 4, 'Triwulan', 100_000_000), undefined, [100_000_000, 0, 0, 100_000_000, 0, 0, 100_000_000, 0, 0, 100_000_000, 0, 0]);
+  await add('PENDAPATAN', '4.2.3.01', 'ADD', rab('Alokasi Dana Desa (disalurkan bulanan)', 1, 'Tahun', 400_000_000), undefined, [...Array(11).fill(33_333_333), 33_333_337]);
   await add('PENDAPATAN', '4.2.2.01', 'PBH', rab('Bagi hasil pajak dan retribusi daerah', 1, 'Tahun', 30_000_000));
   // Belanja ADD (400 jt)
   await add('BELANJA', '5.1.1.01', 'ADD', rab('Siltap Kepala Desa', 12, 'OB', 3_000_000), '1.1.01');
@@ -132,7 +132,9 @@ export async function isiContohApbdes(store: DataStore, ctx: Ctx, oleh: string, 
 
   if (!opsi.transaksi) return;
   await L.simpanPenerimaan(s, { tgl: `${ta}-01-06`, kdRek: '6.1.1.01', sumberDana: 'DDS', uraian: `Penerimaan SiLPA DDS ${ta - 1}`, nilai: 20_000_000, kas: 'BANK' });
-  await L.simpanPenerimaan(s, { tgl: `${ta}-01-20`, kdRek: '4.2.3.01', sumberDana: 'ADD', uraian: 'Penerimaan ADD triwulan I', nilai: 100_000_000, kas: 'BANK', penyetor: 'BPKAD Kab. Sambas' });
+  // PMK 82/2026: ADD Januari masuk dari pusat (potongan DAU untuk siltap) dan dari kabupaten.
+  await L.simpanPenerimaan(s, { tgl: `${ta}-01-15`, kdRek: '4.2.3.01', sumberDana: 'ADD', uraian: 'ADD potongan DAU Januari–Maret (RKUN)', nilai: 40_000_000, kas: 'BANK', penyetor: 'KPPN (RKUN)', jalurAdd: 'PUSAT_DAU' });
+  await L.simpanPenerimaan(s, { tgl: `${ta}-01-20`, kdRek: '4.2.3.01', sumberDana: 'ADD', uraian: 'ADD dari kabupaten Januari–Maret (RKUD)', nilai: 60_000_000, kas: 'BANK', penyetor: 'BPKAD Kab. Sambas', jalurAdd: 'KABUPATEN' });
   const bukti = (no: string, tgl: string, penerima: string, uraian: string, kdRek: string, sd: string, nilai: number, pajak: { jenis: 'PPN' | 'PPH21' | 'PPH22'; nilai: number }[] = []) =>
     ({ id: no, noBukti: no, tgl, penerima, uraian, kdRek, sumberDana: sd, nilai, pajak });
   const spp1 = await L.simpanSpp(s, {

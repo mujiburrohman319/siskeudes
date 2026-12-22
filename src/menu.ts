@@ -28,6 +28,7 @@ export const MENU: MenuGroup[] = [
       { key: 'referensi', path: '/parameter/referensi', label: 'Rekening, Kegiatan, Sumber Dana' },
       { key: 'perangkat', path: '/parameter/perangkat', label: 'Rekening Bank & Perangkat Desa', desa: true },
       { key: 'konfigurasi', path: '/parameter/konfigurasi', label: 'Setting Konfigurasi', kab: true },
+      { key: 'paguAdd', path: '/parameter/pagu-add', label: 'Pagu ADD per Desa', kab: true },
     ],
   },
   {

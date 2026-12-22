@@ -6,14 +6,14 @@ import { useMemo, useState } from 'react';
 import { Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import * as L from '../../lib/aksi';
-import { BULAN, tglID } from '../../lib/format';
+import { BULAN, sum, tglID } from '../../lib/format';
 import { DateInput } from '../../components/Input';
 import { useCol } from '../../lib/hooks';
-import { gabungRingkasan, persen, ringkasanPadaTanggal, type AR, type RingkasanRealisasi } from '../../lib/keuangan';
-import { P, taCol, taDoc } from '../../lib/paths';
+import { gabungRingkasan, JALUR_ADD, JALUR_ADD_LABEL, KATEGORI_SILTAP_LABEL, kebutuhanSiltap, persen, ringkasanPadaTanggal, type AR, type KategoriSiltap, type RingkasanRealisasi } from '../../lib/keuangan';
+import { desaCol, P, taCol, taDoc } from '../../lib/paths';
 import { ROLE_ADMIN } from '../../lib/peran';
 import { store } from '../../lib/store';
-import type { Desa, Ledger, Monitoring, Posting, SaldoAwal } from '../../lib/types';
+import type { Desa, Ledger, Monitoring, Perangkat, Posting, SaldoAwal } from '../../lib/types';
 
 const warna = (p: number) => (p >= 75 ? '#16a34a' : p >= 40 ? '#d97706' : '#dc2626');
 const Serapan = ({ x }: { x: AR }) => <Progress percent={persen(x)} size="small" strokeColor={warna(persen(x))} format={(p) => `${p}%`} style={{ minWidth: 120, margin: 0 }} />;
@@ -42,8 +42,29 @@ async function unduhExcel(rows: BarisDesa[], ta: number) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/** F-31: rekap kebutuhan Penghasilan Tetap seluruh desa (bahan data Kemendagri, PMK 82/2026 Pasal 21). */
+async function unduhKebutuhanSiltap(pemdaId: string, ta: number, rows: BarisDesa[]) {
+  const { default: ExcelJS } = await import('exceljs');
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(`Kebutuhan Siltap ${ta}`);
+  const kat = Object.keys(KATEGORI_SILTAP_LABEL) as KategoriSiltap[];
+  ws.addRow(['Kode Desa', 'Desa', 'Kecamatan', ...kat.flatMap((k) => [`Jumlah ${KATEGORI_SILTAP_LABEL[k]}`, `Siltap/bulan ${KATEGORI_SILTAP_LABEL[k]}`]), 'Jumlah aparatur', 'Siltap per bulan', 'Kebutuhan setahun', 'Belum diisi siltap']).font = { bold: true };
+  for (const x of rows) {
+    const per = await store.list<Perangkat>(desaCol({ pemdaId, desaId: x.desa.id }, 'perangkat'));
+    const k = kebutuhanSiltap(per);
+    ws.addRow([x.desa.kode, x.desa.nama, x.kec ?? '', ...k.baris.flatMap((b) => [b.jumlah, b.bulan]), k.jumlah, k.bulan, k.tahun, sum(k.baris, (b) => b.tanpaSiltap)]);
+  }
+  for (let c = 4; c <= 3 + kat.length * 2 + 3; c++) ws.getColumn(c).numFmt = '#,##0';
+  [16, 28, 20].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+  const buf = await wb.xlsx.writeBuffer();
+  const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `Kebutuhan_Siltap_${ta}.xlsx`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 export default function Konsolidasi() {
-  const { pemda, ta, desaList, kecamatan, profile, kegiatanMap, sumberDana, setDesaId } = useApp();
+  const { pemda, ta, desaList, kecamatan, profile, kegiatanMap, sumberDana, setDesaId, konfig } = useApp();
   const aksi = useAksi();
   const { data } = useCol<Monitoring>(pemda ? P.monitoring(pemda.id) : null);
   const [kec, setKec] = useState<string | undefined>();
@@ -112,6 +133,7 @@ export default function Konsolidasi() {
         <span style={{ width: 170, display: 'inline-block' }}><DateInput value={tgl} onChange={(v) => { void hitungTanggal(v || undefined); }} placeholder="Per tanggal (terkini)" /></span>
         {bolehHitung && <Button icon={<ReloadOutlined />} loading={!!proses} onClick={hitungUlang}>{proses ? `Menghitung ${proses}` : 'Hitung ulang'}</Button>}
         <Button icon={<FileExcelOutlined />} disabled={!rows.length} onClick={() => aksi(() => unduhExcel(rows, ta))}>Excel</Button>
+        <Button icon={<FileExcelOutlined />} disabled={!rows.length || !pemda} onClick={() => aksi(() => unduhKebutuhanSiltap(pemda!.id, ta, rows), 'Rekap kebutuhan siltap diunduh')}>Kebutuhan Siltap</Button>
       </Space>
     }>
       <Typography.Paragraph type="secondary">
@@ -143,6 +165,26 @@ export default function Konsolidasi() {
                 { title: '% Pendapatan', width: 160, render: (_, x) => x.r && <Serapan x={x.r.kelompok.PENDAPATAN} /> },
                 { title: 'Diperbarui', render: (_, x) => tglID(x.m?.diperbarui?.slice(0, 10)) },
               ]} />
+          ),
+        },
+        {
+          key: 'add', label: 'ADD per jalur', children: (
+            <>
+              <Typography.Paragraph type="secondary">PMK 82/2026: pagu dari menu Pagu ADD per Desa; penerimaan dari catatan desa per jalur. Ringkasan lama tanpa rincian jalur tampil "-" sampai dihitung ulang.</Typography.Paragraph>
+              <Table<BarisDesa> size="small" rowKey={(x) => x.desa.id} dataSource={rows} pagination={{ pageSize: 50 }} scroll={{ x: 'max-content' }}
+                columns={[
+                  { title: 'Desa', render: (_, x) => `${x.desa.kode} ${x.desa.nama}` },
+                  { title: 'Pagu ADD (Perbup)', align: 'right', render: (_, x) => { const v = konfig.paguAdd?.find((p) => p.desaId === x.desa.id)?.pagu; return v === undefined ? '-' : <Uang v={v} />; } },
+                  { title: 'Anggaran ADD desa', align: 'right', render: (_, x) => { const v = x.r?.sumberDana.find((s) => s.kode === 'ADD')?.pendapatan.a; return v === undefined ? '-' : <Uang v={v} />; } },
+                  ...JALUR_ADD.map((j) => ({ title: JALUR_ADD_LABEL[j], align: 'right' as const, render: (_: unknown, x: BarisDesa) => (x.r?.add ? <Uang v={x.r.add[j]} /> : '-') })),
+                  { title: 'Selisih diterima − pagu', align: 'right', render: (_, x) => {
+                    const pg = konfig.paguAdd?.find((p) => p.desaId === x.desa.id)?.pagu;
+                    if (!x.r?.add || pg === undefined) return '-';
+                    const d = sum(JALUR_ADD, (j) => x.r!.add![j]) - pg;
+                    return <span style={{ color: d > 0 ? '#dc2626' : undefined }}><Uang v={d} /></span>;
+                  } },
+                ]} />
+            </>
           ),
         },
         {

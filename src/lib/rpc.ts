@@ -3,8 +3,8 @@
 // Aturan bisnisnya tetap di layanan.ts; berkas ini hanya memutuskan SIAPA boleh memanggil APA,
 // dan mengganti parameter yang seharusnya ditentukan kabupaten (kontrol RAK, kegiatan wajib) dari konfigurasi.
 import * as L from './layanan';
-import type { Ctx } from './paths';
-import { AKSI_SPP, ROLE_ADMIN, ROLE_TULIS_DESA } from './peran';
+import { P, type Ctx } from './paths';
+import { AKSI_SPP, ROLE_ADMIN, ROLE_PENGAWAS, ROLE_TULIS_DESA } from './peran';
 import type { KonfigurasiKab, Role, UserProfile } from './types';
 
 /** Galat yang pesannya aman ditampilkan ke pengguna (diterjemahkan ke HttpsError di Cloud Function). */
@@ -14,7 +14,8 @@ export class GalatLayanan extends Error {
   }
 }
 
-type Izin = 'tulis' | 'admin' | Role[];
+/** 'awas' = pemeriksa (APIP, kecamatan untuk desanya, admin kab); tidak memerlukan hak tulis desa. */
+type Izin = 'tulis' | 'admin' | 'awas' | Role[];
 type Args = unknown[];
 interface Def {
   izin: Izin;
@@ -57,9 +58,14 @@ export const DAFTAR_AKSI = {
   simpanJurnal: { izin: 'tulis', jalankan: (s, a) => L.simpanJurnal(s, a1<typeof L.simpanJurnal>(a)) },
   postingJurnal: { izin: 'tulis', jalankan: (s, a) => L.postingJurnal(s, a1<typeof L.postingJurnal>(a)) },
   hapusJurnal: { izin: 'tulis', jalankan: (s, a) => L.hapusJurnal(s, a1<typeof L.hapusJurnal>(a)) },
+  perbaruiRingkasan: { izin: 'tulis', jalankan: (s) => L.perbaruiRingkasan(s) },
   cekTutupBuku: { izin: 'tulis', jalankan: (s) => L.cekTutupBuku(s) },
   tutupBuku: { izin: 'tulis', jalankan: (s) => L.tutupBuku(s) },
   batalTutupBuku: { izin: 'admin', jalankan: (s, a) => L.batalTutupBuku(s, a1<typeof L.batalTutupBuku>(a)) },
+  simpanTemuan: { izin: 'awas', jalankan: (s, a) => L.simpanTemuan(s, a1<typeof L.simpanTemuan>(a)) },
+  tutupTemuan: { izin: 'awas', jalankan: (s, a) => L.tutupTemuan(s, a1<typeof L.tutupTemuan>(a), a2<typeof L.tutupTemuan>(a), a3<typeof L.tutupTemuan>(a)) },
+  hapusTemuan: { izin: 'awas', jalankan: (s, a) => L.hapusTemuan(s, a1<typeof L.hapusTemuan>(a)) },
+  tanggapiTemuan: { izin: 'tulis', jalankan: (s, a) => L.tanggapiTemuan(s, a1<typeof L.tanggapiTemuan>(a), a2<typeof L.tanggapiTemuan>(a)) },
   pulihkanBackup: { izin: 'admin', jalankan: (s, a) => L.pulihkanBackup(s, a1<typeof L.pulihkanBackup>(a)) },
 } satisfies Record<string, Def>;
 
@@ -115,6 +121,12 @@ export function periksaIzin(u: UserProfile | null | undefined, c: Ctx, aksi: str
   if (!u) throw new GalatLayanan('permission-denied', 'Akun Anda belum terhubung ke organisasi.');
   const def = (DAFTAR_AKSI as Record<string, Def>)[aksi];
   if (!def || !Object.prototype.hasOwnProperty.call(DAFTAR_AKSI, aksi)) throw new GalatLayanan('not-found', `Aksi "${aksi}" tidak dikenal.`);
+  if (def.izin === 'awas') {
+    if (u.aktif === false || !ROLE_PENGAWAS.includes(u.role) || (u.role !== 'SUPERADMIN' && u.pemdaId !== c.pemdaId)) {
+      throw new GalatLayanan('permission-denied', 'Hanya pemeriksa (APIP, kecamatan, atau admin kabupaten) yang dapat mencatat temuan.');
+    }
+    return def;
+  }
   if (!bolehTulisDesa(u, c)) throw new GalatLayanan('permission-denied', 'Anda tidak berhak mengubah data desa ini.');
   if (def.izin === 'admin' && !ROLE_ADMIN.includes(u.role)) throw new GalatLayanan('permission-denied', 'Hanya Admin Kabupaten yang dapat melakukan ini.');
   if (Array.isArray(def.izin) && !def.izin.includes(u.role)) throw new GalatLayanan('permission-denied', 'Peran Anda tidak berhak melakukan tahap ini.');
@@ -129,6 +141,11 @@ export async function jalankanAksi(
   const def = periksaIzin(inp.profil, ctx, inp.aksi);
   const args = Array.isArray(inp.args) ? inp.args : [];
   if (inp.aksi !== 'pulihkanBackup') cekInput(args, 'argumen');
+  // Kecamatan hanya memeriksa desa di kecamatannya (sama dengan canReadDesa di firestore.rules).
+  if (def.izin === 'awas' && inp.profil!.role === 'KECAMATAN') {
+    const desa = await inp.store.get<{ kecId?: string }>(P.desa(ctx));
+    if (!desa || !inp.profil!.kecId || desa.kecId !== inp.profil!.kecId) throw new GalatLayanan('permission-denied', 'Desa ini bukan wilayah kecamatan Anda.');
+  }
   const sesi: L.Sesi = { store: inp.store, ctx, oleh: inp.profil!.nama || inp.profil!.email };
   const hasil = await def.jalankan(sesi, args, inp.konfig);
   return hasil === undefined ? null : hasil;

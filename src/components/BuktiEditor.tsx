@@ -79,7 +79,7 @@ export function BuktiEditor(p: {
           <Button icon={<PlusOutlined />} onClick={() => buka(null)} disabled={!p.pilihan.length}>Tambah Bukti</Button>
         </Space>
       )}
-      <Modal open={!!edit} title="Bukti Pengeluaran" width={760} onCancel={() => setEdit(null)} onOk={simpan} okText="Simpan Bukti" cancelText="Batal" destroyOnClose>
+      <Modal open={!!edit} title="Bukti Pengeluaran" width={760} onCancel={() => setEdit(null)} onOk={simpan} okText="Simpan Bukti" cancelText="Batal" destroyOnHidden>
         <Form form={form} layout="vertical">
           <Row gutter={12}>
             <Col span={8}><Form.Item name="noBukti" label="No. Bukti/Kuitansi"><Input /></Form.Item></Col>

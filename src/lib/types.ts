@@ -558,6 +558,39 @@ export interface Pesan {
   isi: string;
   untukDesa: string; // 'ALL' atau desaId
   oleh: string;
+  /** Pesan statis: tampil sebagai pengumuman tetap di atas halaman desa sampai tanggal `sampai`. */
+  statis?: boolean;
+  sampai?: string;
+}
+
+// ---------------- Pengawasan (APIP) ----------------
+export type StatusTemuan = 'TERBUKA' | 'DITANGGAPI' | 'SELESAI';
+export type TingkatTemuan = 'RENDAH' | 'SEDANG' | 'TINGGI';
+export type KategoriTemuan = 'ADMINISTRASI' | 'KEUANGAN' | 'PAJAK' | 'ASET' | 'LAINNYA';
+export type RefTemuan = 'spp' | 'penerimaan' | 'setorPajak' | 'mutasi' | 'pengembalian' | 'jurnal' | 'anggaran' | 'umum';
+
+export interface TanggapanTemuan { waktu: string; oleh: string; teks: string; lampiranUrl?: string; pemeriksa?: boolean }
+
+/** Catatan temuan pemeriksaan APIP/kecamatan atas satu transaksi atau hal umum; desa menanggapi. */
+export interface Temuan {
+  id: string;
+  no: string;
+  tgl: string;
+  refJenis: RefTemuan;
+  refId?: string;
+  /** Uraian singkat transaksi yang diperiksa (no. bukti, uraian), disimpan agar tetap terbaca bila transaksi berubah. */
+  refLabel?: string;
+  kategori: KategoriTemuan;
+  tingkat: TingkatTemuan;
+  uraian: string;
+  rekomendasi?: string;
+  /** Nilai temuan (mis. kelebihan bayar) dalam rupiah, opsional. */
+  nilai?: number;
+  batasTgl?: string;
+  status: StatusTemuan;
+  pemeriksa: string;
+  tanggapan: TanggapanTemuan[];
+  ditutup?: { tgl: string; oleh: string; catatan?: string };
 }
 
 export interface Monitoring {
@@ -570,6 +603,11 @@ export interface Monitoring {
   bulanTutup?: number; // bulan terakhir yang sudah ditutup
   anggaranBelanja?: number;
   realisasiBelanja?: number;
+  tutupBuku?: boolean;
+  /** Jumlah temuan pengawasan yang belum selesai. */
+  temuanTerbuka?: number;
+  /** Ringkasan realisasi seluruh transaksi tercatat saat terakhir diperbarui (posting, tutup kas, tutup buku, hitung ulang). */
+  ringkasan?: import('./keuangan').RingkasanRealisasi;
   diperbarui: string;
 }
 

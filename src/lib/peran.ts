@@ -14,5 +14,7 @@ export const AKSI_SPP: Record<AksiSpp, Role[]> = {
 
 /** Peran tingkat kabupaten yang boleh menulis data desa mana pun di pemdanya. */
 export const ROLE_ADMIN: Role[] = ['SUPERADMIN', 'ADMIN_KAB', 'DOSEN'];
+/** Peran pemeriksa yang boleh mencatat dan menutup temuan pengawasan (KECAMATAN: hanya desa di kecamatannya). */
+export const ROLE_PENGAWAS: Role[] = ['SUPERADMIN', 'ADMIN_KAB', 'APIP', 'KECAMATAN'];
 /** Peran desa yang boleh menulis data desanya sendiri (sama dengan desaRoles() di firestore.rules). */
 export const ROLE_TULIS_DESA: Role[] = ['OPERATOR_DESA', 'KADES', 'SEKDES', 'KAUR_KEU', 'PKA', 'MAHASISWA'];

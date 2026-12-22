@@ -36,6 +36,10 @@ import Rpjm from './pages/perencanaan/Rpjm';
 import Backup from './pages/tools/Backup';
 import Kunci from './pages/tools/Kunci';
 import Monitoring from './pages/tools/Monitoring';
+import Konsolidasi from './pages/tools/Konsolidasi';
+import Omspan from './pages/tools/Omspan';
+import TemuanPage from './pages/pengawasan/Temuan';
+import ImporDesktop from './pages/tools/ImporDesktop';
 import Pesan from './pages/tools/Pesan';
 import Mutasi from './pages/tu/Mutasi';
 import Pajak from './pages/tu/Pajak';
@@ -83,6 +87,10 @@ function Shell() {
         <Route path="/buku/jurnal" element={<Jurnal />} />
         <Route path="/laporan" element={<LaporanPage />} />
         <Route path="/tools/monitoring" element={<Monitoring />} />
+        <Route path="/tools/konsolidasi" element={<Konsolidasi />} />
+        <Route path="/tools/omspan" element={<Omspan />} />
+        <Route path="/pengawasan/temuan" element={<TemuanPage />} />
+        <Route path="/tools/impor-desktop" element={<ImporDesktop />} />
         <Route path="/tools/pesan" element={<Pesan />} />
         <Route path="/tools/kunci" element={<Kunci />} />
         <Route path="/tools/backup" element={<Backup />} />

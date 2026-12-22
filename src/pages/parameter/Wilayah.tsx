@@ -327,7 +327,7 @@ export default function Wilayah() {
         />
       </Card>
 
-      <Modal open={openKec} title={`${editKec ? 'Ubah' : 'Tambah'} Kecamatan`} onCancel={() => setOpenKec(false)} onOk={simpanKec} okText="Simpan" cancelText="Batal" destroyOnClose>
+      <Modal open={openKec} title={`${editKec ? 'Ubah' : 'Tambah'} Kecamatan`} onCancel={() => setOpenKec(false)} onOk={simpanKec} okText="Simpan" cancelText="Batal" destroyOnHidden>
         <Form form={fKec} layout="vertical" preserve={false}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -408,7 +408,7 @@ export default function Wilayah() {
         </Form>
       </Modal>
 
-      <Modal open={openDesa} title={`${editDesa ? 'Ubah' : 'Tambah'} Desa`} onCancel={() => setOpenDesa(false)} onOk={simpanDesa} okText="Simpan" cancelText="Batal" destroyOnClose>
+      <Modal open={openDesa} title={`${editDesa ? 'Ubah' : 'Tambah'} Desa`} onCancel={() => setOpenDesa(false)} onOk={simpanDesa} okText="Simpan" cancelText="Batal" destroyOnHidden>
         <Form form={fDesa} layout="vertical" preserve={false}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>

@@ -118,7 +118,7 @@ function TabelKelompok({ kelompok, rows, kegiatan }: { kelompok: KelompokAnggara
             ),
           },
         ]} />
-      <Modal open={!!edit} width={900} title={edit?.id ? 'Ubah Rincian Anggaran' : 'Tambah Rincian Anggaran'} onCancel={() => setEdit(null)} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnClose>
+      <Modal open={!!edit} width={900} title={edit?.id ? 'Ubah Rincian Anggaran' : 'Tambah Rincian Anggaran'} onCancel={() => setEdit(null)} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnHidden>
         <Form form={form} layout="vertical">
           <Row gutter={12}>
             {kelompok === 'BELANJA' && <Col span={24}><Form.Item name="kdKeg" label="Kegiatan" rules={[{ required: true }]}><Select options={opsiKeg} showSearch optionFilterProp="label" /></Form.Item></Col>}

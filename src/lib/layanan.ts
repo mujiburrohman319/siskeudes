@@ -6,14 +6,14 @@ import { bulanDari, padNo, sekarangISO, sum, uid } from './format';
 import {
   adalahDanaDesa, REK_PEMBIAYAAN, saldoPembiayaan, barisJurnalPenutup, cekPeriodeTerbuka, hitungNeraca, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab,
   petaAnggaran, postingTerakhir, realisasiPerKey, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya, silpaPerSumberDana, sisaPagu,
-  totalAnggaran, rincianDariRkpPembiayaan, validasiPerencanaan, validasiPosting,
+  totalAnggaran, rincianDariRkpPembiayaan, ringkasanRealisasi, type RingkasanRealisasi, validasiPerencanaan, validasiPosting,
 } from './keuangan';
 import { KOLEKSI_TA, P, taCol, taDoc, type Ctx, type TaCol } from './paths';
 import { KD_SILPA, REK_SWADAYA, SD_DANA_DESA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
 import type {
   BuktiPengeluaran, JenisKas, JenisPosting, Jurnal, Ledger, Mutasi, Penerimaan, Pengembalian,
-  PaguIndikatif, PenutupanKas, Posting, RincianAnggaran, RkpKegiatan, SaldoAwal, SetorPajak, Spp, TutupBuku,
+  PaguIndikatif, PenutupanKas, Posting, RincianAnggaran, SnapshotRincian, Temuan, RkpKegiatan, SaldoAwal, SetorPajak, Spp, TutupBuku,
 } from './types';
 
 export interface Sesi {
@@ -45,6 +45,27 @@ function monitoringOp(s: Sesi, patch: Record<string, unknown>): WriteOp {
 }
 
 const ledgerOp = (s: Sesi, l: Ledger): WriteOp => ({ type: 'set', path: taDoc(s.ctx, 'ledger', l.id), data: l });
+
+/**
+ * Hitung ulang ringkasan realisasi desa ke dokumen monitoring (dibaca dasbor kabupaten).
+ * Batas bulan = bulan kas terakhir ditutup, 12 bila sudah tutup buku; `snapshot` dipakai saat posting baru.
+ */
+// Ringkasan memuat semua transaksi yang sudah tercatat (data terkini); status tutup kas tetap di `bulanTutup`.
+async function ringkasanOp(s: Sesi, opsi: { snapshot?: SnapshotRincian[]; patch?: Record<string, unknown> } = {}): Promise<WriteOp> {
+  const [ledger, awal, postings] = await Promise.all([
+    list<Ledger>(s, 'ledger'), get<SaldoAwal>(s, 'saldoAwal', 'main'), list<Posting>(s, 'posting'),
+  ]);
+  const snapshot = opsi.snapshot ?? postingTerakhir(postings)?.rincian ?? [];
+  const r = ringkasanRealisasi(snapshot, ledger, awal, s.ctx.ta);
+  return monitoringOp(s, { ...opsi.patch, ringkasan: r, anggaranBelanja: r.kelompok.BELANJA.a, realisasiBelanja: r.kelompok.BELANJA.r });
+}
+
+/** Perbarui ringkasan monitoring desa secara manual (mis. dari dasbor kabupaten). */
+export async function perbaruiRingkasan(s: Sesi) {
+  const op = await ringkasanOp(s);
+  await s.store.write([op]);
+  return (op as { data: { ringkasan: RingkasanRealisasi } }).data.ringkasan;
+}
 
 async function nomor(s: Sesi, jenis: string): Promise<string> {
   const n = await s.store.nextNumber(taDoc(s.ctx, 'counter', jenis));
@@ -162,7 +183,7 @@ export async function postingApbdes(
   const p: Posting = { id: `P${no}`, no, jenis: inp.jenis, tgl: inp.tgl, dasarHukum: inp.dasarHukum, tglDasarHukum: inp.tglDasarHukum, rincian: snapshot, total, oleh: s.oleh };
   await s.store.write([
     { type: 'set', path: taDoc(s.ctx, 'posting', p.id), data: p },
-    monitoringOp(s, { postingTerakhir: inp.jenis, postingNo: no, postingTgl: inp.tgl, anggaranBelanja: total.belanja }),
+    await ringkasanOp(s, { snapshot, patch: { postingTerakhir: inp.jenis, postingNo: no, postingTgl: inp.tgl } }),
     auditOp(s, `POSTING_${inp.jenis}`, p.id, inp.dasarHukum),
   ]);
   return { posting: p, peringatan: masalah.filter((m) => m.level === 'warning') };
@@ -531,7 +552,7 @@ export async function tutupKasBulanan(s: Sesi, bulan: number) {
   const doc: PenutupanKas = { id, bulan, tgl: sekarangISO(), saldoBank: sal.BANK, saldoTunai: sal.TUNAI, oleh: s.oleh };
   await s.store.write([
     { type: 'set', path: taDoc(s.ctx, 'penutupanKas', id), data: doc },
-    monitoringOp(s, { bulanTutup: bulan }),
+    await ringkasanOp(s, { patch: { bulanTutup: bulan } }),
     auditOp(s, 'TUTUP_KAS', id),
   ]);
   return doc;
@@ -681,7 +702,7 @@ export async function tutupBuku(s: Sesi) {
     { type: 'set', path: taDoc(s.ctx, 'jurnal', jId), data: jurnal },
     { type: 'set', path: taDoc(s.ctx, 'tutupBuku', 'main'), data: tb },
     auditOp(s, 'TUTUP_BUKU', 'main', `Kekayaan bersih ${neraca.kekayaanBersih}`),
-    monitoringOp(s, { tutupBuku: true }),
+    await ringkasanOp(s, { patch: { tutupBuku: true } }),
   ];
   // Saldo awal tahun berikut ditimpa hanya bila tahun itu belum ada penutupan kas.
   const tutupBerikut = await s.store.list<PenutupanKas>(taCol(ctxBerikut, 'penutupanKas'));
@@ -718,4 +739,76 @@ export async function batalTutupBuku(s: Sesi, alasan: string) {
   const saBerikut = await s.store.get<SaldoAwal>(taDoc(ctxBerikut, 'saldoAwal', 'main'));
   if (saBerikut?.dariTutupBuku === s.ctx.ta) ops.push({ type: 'delete', path: taDoc(ctxBerikut, 'saldoAwal', 'main') });
   await s.store.write(ops);
+}
+
+// ---------------- Pengawasan (F-18) ----------------
+const STATUS_TERBUKA = (t: Pick<Temuan, 'status'>) => t.status !== 'SELESAI';
+
+async function temuanOps(s: Sesi, t: Temuan, aksi: string, catatan?: string): Promise<WriteOp[]> {
+  const semua = (await list<Temuan>(s, 'temuan')).filter((x) => x.id !== t.id);
+  const terbuka = semua.filter(STATUS_TERBUKA).length + (STATUS_TERBUKA(t) ? 1 : 0);
+  return [
+    { type: 'set', path: taDoc(s.ctx, 'temuan', t.id), data: t },
+    auditOp(s, aksi, t.id, catatan),
+    monitoringOp(s, { temuanTerbuka: terbuka }),
+  ];
+}
+
+async function ambilTemuan(s: Sesi, id: string) {
+  const t = await get<Temuan>(s, 'temuan', id);
+  if (!t) throw new Error('Temuan tidak ditemukan.');
+  return t;
+}
+
+/** Catat atau ubah temuan (pemeriksa). Temuan yang sudah selesai tidak dapat diubah. */
+export async function simpanTemuan(
+  s: Sesi,
+  inp: Pick<Temuan, 'tgl' | 'refJenis' | 'kategori' | 'tingkat' | 'uraian'> & Partial<Pick<Temuan, 'id' | 'refId' | 'refLabel' | 'rekomendasi' | 'nilai' | 'batasTgl'>>,
+): Promise<Temuan> {
+  if (!inp.uraian?.trim()) throw new Error('Uraian temuan wajib diisi.');
+  if (inp.refJenis !== 'umum' && inp.refJenis !== 'anggaran' && !inp.refId) throw new Error('Pilih transaksi yang menjadi objek temuan.');
+  if (inp.batasTgl && inp.batasTgl < inp.tgl) throw new Error('Batas waktu tindak lanjut tidak boleh sebelum tanggal temuan.');
+  const lama = inp.id ? await ambilTemuan(s, inp.id) : null;
+  if (lama?.status === 'SELESAI') throw new Error('Temuan yang sudah selesai tidak dapat diubah. Buka kembali dulu.');
+  const t: Temuan = {
+    ...(lama ?? { id: uid('t'), no: await nomor(s, 'TMN'), status: 'TERBUKA', tanggapan: [], pemeriksa: s.oleh }),
+    tgl: inp.tgl, refJenis: inp.refJenis, refId: inp.refId, refLabel: inp.refLabel, kategori: inp.kategori, tingkat: inp.tingkat,
+    uraian: inp.uraian.trim(), rekomendasi: inp.rekomendasi?.trim() || undefined, nilai: inp.nilai || undefined, batasTgl: inp.batasTgl || undefined,
+  };
+  await s.store.write(await temuanOps(s, t, lama ? 'UBAH_TEMUAN' : 'CATAT_TEMUAN'));
+  return t;
+}
+
+/** Tanggapan desa atas temuan; status menjadi DITANGGAPI. */
+export async function tanggapiTemuan(s: Sesi, id: string, inp: { teks: string; lampiranUrl?: string }): Promise<Temuan> {
+  const t = await ambilTemuan(s, id);
+  if (t.status === 'SELESAI') throw new Error('Temuan sudah dinyatakan selesai oleh pemeriksa.');
+  if (!inp.teks?.trim()) throw new Error('Isi tanggapan wajib diisi.');
+  const baru: Temuan = { ...t, status: 'DITANGGAPI', tanggapan: [...t.tanggapan, { waktu: sekarangISO(), oleh: s.oleh, teks: inp.teks.trim(), lampiranUrl: inp.lampiranUrl || undefined }] };
+  await s.store.write(await temuanOps(s, baru, 'TANGGAPI_TEMUAN'));
+  return baru;
+}
+
+/** Pemeriksa menyatakan temuan selesai, atau membuka kembali dengan catatan (mis. tanggapan belum memadai). */
+export async function tutupTemuan(s: Sesi, id: string, selesai: boolean, catatan?: string): Promise<Temuan> {
+  const t = await ambilTemuan(s, id);
+  if (selesai && t.status === 'SELESAI') throw new Error('Temuan sudah selesai.');
+  if (!selesai && !catatan?.trim()) throw new Error('Tulis alasan membuka kembali temuan.');
+  const baru: Temuan = selesai
+    ? { ...t, status: 'SELESAI', ditutup: { tgl: sekarangISO().slice(0, 10), oleh: s.oleh, catatan: catatan?.trim() || undefined } }
+    : { ...t, status: 'TERBUKA', ditutup: undefined, tanggapan: [...t.tanggapan, { waktu: sekarangISO(), oleh: s.oleh, teks: catatan!.trim(), pemeriksa: true }] };
+  await s.store.write(await temuanOps(s, baru, selesai ? 'TUTUP_TEMUAN' : 'BUKA_TEMUAN', catatan));
+  return baru;
+}
+
+/** Hapus temuan yang belum ditanggapi (salah catat). */
+export async function hapusTemuan(s: Sesi, id: string) {
+  const t = await ambilTemuan(s, id);
+  if (t.tanggapan.length) throw new Error('Temuan yang sudah ditanggapi tidak dapat dihapus; nyatakan selesai atau ubah isinya.');
+  const sisa = (await list<Temuan>(s, 'temuan')).filter((x) => x.id !== id && STATUS_TERBUKA(x)).length;
+  await s.store.write([
+    { type: 'delete', path: taDoc(s.ctx, 'temuan', id) },
+    auditOp(s, 'HAPUS_TEMUAN', id, t.uraian.slice(0, 80)),
+    monitoringOp(s, { temuanTerbuka: sisa }),
+  ]);
 }

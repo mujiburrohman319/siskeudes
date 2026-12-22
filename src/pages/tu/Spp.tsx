@@ -9,8 +9,9 @@ import { hariIni, sum, tglID } from '../../lib/format';
 import { cmpKode, keyRinci, komitmenSpp, sisaPagu } from '../../lib/keuangan';
 import * as L from '../../lib/aksi';
 import { cetakLaporan } from '../../lib/laporan/cetak';
+import { Link } from 'react-router-dom';
 import { useAnggaran, useDesaCol, useTa } from '../../lib/useTa';
-import type { BuktiPengeluaran, JenisKas, JenisSpp, KegiatanAnggaran, Pengembalian, Perangkat, Spp, SppRincian, StatusSpp } from '../../lib/types';
+import type { BuktiPengeluaran, JenisKas, JenisSpp, KegiatanAnggaran, Pengembalian, Perangkat, Spp, SppRincian, StatusSpp, Temuan } from '../../lib/types';
 
 const JENIS: Record<JenisSpp, string> = { PANJAR: 'Panjar', DEFINITIF: 'Definitif', PEMBIAYAAN: 'Pembiayaan' };
 
@@ -63,7 +64,7 @@ function FormSpp({ draft, setDraft, spps, onClose }: { draft: Draft; setDraft: (
   };
 
   return (
-    <Modal open width={1100} title={draft.id ? 'Ubah SPP' : 'Buat SPP'} onCancel={onClose} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnClose>
+    <Modal open width={1100} title={draft.id ? 'Ubah SPP' : 'Buat SPP'} onCancel={onClose} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnHidden>
       <Row gutter={12}>
         <Col span={8}><Typography.Text type="secondary">Jenis SPP</Typography.Text><Segmented block value={draft.jenis} onChange={(v) => setDraft({ ...draft, jenis: v as JenisSpp, nilai: {}, bukti: [], kas: v !== 'DEFINITIF' && draft.kas === 'NONKAS' ? 'BANK' : draft.kas })} options={(Object.keys(JENIS) as JenisSpp[]).map((k) => ({ value: k, label: JENIS[k] }))} /></Col>
         <Col span={4}><Typography.Text type="secondary">Tanggal</Typography.Text><DateInput value={draft.tgl} onChange={(v) => setDraft({ ...draft, tgl: v })} /></Col>
@@ -146,6 +147,8 @@ export default function SppPage() {
   const { sesi, bisaSpp, hak, readOnly, kegiatanMap, desa, konfig, ctx } = useApp();
   const aksi = useAksi();
   const { data: spps } = useTa<Spp>('spp');
+  const { data: temuan } = useTa<Temuan>('temuan');
+  const temuanSpp = useMemo(() => { const m = new Map<string, number>(); for (const t of temuan) if (t.refJenis === 'spp' && t.refId && t.status !== 'SELESAI') m.set(t.refId, (m.get(t.refId) ?? 0) + 1); return m; }, [temuan]);
   const { posting } = useAnggaran();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [spj, setSpj] = useState<Spp | null>(null);
@@ -193,7 +196,7 @@ export default function SppPage() {
           { title: 'Kegiatan', dataIndex: 'kdKeg', render: (k?: string) => (k ? `${k} ${kegiatanMap.get(k) ?? ''}` : 'Pembiayaan') },
           { title: 'Uraian', dataIndex: 'uraian' },
           { title: 'Nilai', align: 'right', width: 130, render: (_, s) => <Uang v={sum(s.rincian, (r) => r.nilai)} /> },
-          { title: 'Status', dataIndex: 'status', width: 140, render: (v: string) => <StatusTag s={v} /> },
+          { title: 'Status', dataIndex: 'status', width: 140, render: (v: string, s: Spp) => <><StatusTag s={v} />{temuanSpp.get(s.id) ? <Link to="/pengawasan/temuan"><Tag color="red" style={{ marginTop: 4 }}>{temuanSpp.get(s.id)} temuan</Tag></Link> : null}</> },
           {
             title: 'Aksi', key: 'a', fixed: 'right', width: 260, render: (_, s) => (
               <Space size={4} wrap>

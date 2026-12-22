@@ -1,7 +1,7 @@
 // Logika keuangan murni (tanpa I/O) — mudah diuji.
-import { AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR } from './referensi';
+import { AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR, AKUN_SURPLUS, KD_SILPA } from './referensi';
 import type {
-  JenisKas, JenisPajak, JurnalBaris, KelompokAnggaran, Ledger, Pengembalian, PenutupanKas, Posting,
+  JenisKas, JenisPajak, JurnalBaris, KelompokAnggaran, Ledger, Neraca, Pengembalian, PenutupanKas, Posting,
   RincianAnggaran, SaldoAwal, SnapshotRincian, Spp,
 } from './types';
 import { bulanDari, sum } from './format';
@@ -260,4 +260,109 @@ export function bagiRata(nilai: number, mulai = 1, akhir = 12): number[] {
   for (let b = mulai; b <= akhir; b++) out[b - 1] = per;
   out[akhir - 1] += nilai - per * n;
   return out;
+}
+
+// ===================== NERACA & TUTUP BUKU =====================
+
+/** Realisasi kumulatif rekening yang diawali prefix (mis. '5.3' belanja modal). */
+function realPrefix(real: Map<string, number>, ...prefix: string[]) {
+  let t = 0;
+  for (const [k, v] of real) if (prefix.some((p) => k === p || k.startsWith(`${p}.`))) t += v;
+  return t;
+}
+
+/** Neraca awal dari isian saldo awal. */
+export function neracaAwal(awal: SaldoAwal | null): Neraca {
+  return susunNeraca({
+    kasBank: awal?.kasBank ?? 0, kasTunai: awal?.kasTunai ?? 0, panjar: awal?.panjar ?? 0,
+    piutang: awal?.piutang ?? 0, persediaan: awal?.persediaan ?? 0, investasi: awal?.investasi ?? 0,
+    asetTetap: awal?.asetTetap ?? 0, danaCadangan: awal?.danaCadangan ?? 0, asetLain: awal?.asetLain ?? 0,
+    utangPajak: awal?.utangPajak ?? 0, utangLain: awal?.utangLain ?? 0,
+  });
+}
+
+function susunNeraca(n: Omit<Neraca, 'totalAset' | 'totalKewajiban' | 'kekayaanBersih'>): Neraca {
+  const totalAset = n.kasBank + n.kasTunai + n.panjar + n.piutang + n.persediaan + n.investasi + n.asetTetap + n.danaCadangan + n.asetLain;
+  const totalKewajiban = n.utangPajak + n.utangLain;
+  return { ...n, totalAset, totalKewajiban, kekayaanBersih: totalAset - totalKewajiban };
+}
+
+/**
+ * Laporan Kekayaan Milik Desa (basis kas, Permendagri 20/2018) sampai akhir bulan:
+ * kas dari ledger; panjar & utang pajak dari saldonya; belanja modal (5.3) menambah aset tetap;
+ * penyertaan modal (6.2.2) dan dana cadangan (6.2.1) menambah investasi/dana cadangan,
+ * pencairannya (6.1.3, 6.1.2) mengurangi.
+ */
+export function hitungNeraca(ledger: Ledger[], awal: SaldoAwal | null, sampaiBulan = 12): Neraca {
+  const L = ledger.filter((l) => l.bulan <= sampaiBulan);
+  const a = neracaAwal(awal);
+  const kas = saldoKas(L, awal);
+  const real = realisasiPerRek(L, sampaiBulan);
+  return susunNeraca({
+    kasBank: kas.BANK,
+    kasTunai: kas.TUNAI,
+    panjar: saldoPanjar(L, a.panjar),
+    piutang: a.piutang,
+    persediaan: a.persediaan,
+    investasi: a.investasi + realPrefix(real, '6.2.2') - realPrefix(real, '6.1.3'),
+    asetTetap: a.asetTetap + realPrefix(real, '5.3'),
+    danaCadangan: a.danaCadangan + realPrefix(real, '6.2.1') - realPrefix(real, '6.1.2'),
+    asetLain: a.asetLain,
+    utangPajak: a.utangPajak + sum(Object.values(saldoPajak(L)), (x) => x),
+    utangLain: a.utangLain,
+  });
+}
+
+/**
+ * Perubahan kekayaan bersih dari realisasi APBDes: pendapatan − belanja non-modal
+ * + pembiayaan lain-lain netto. Harus sama dengan selisih kekayaan bersih akhir − awal.
+ */
+export function surplusKekayaan(ledger: Ledger[], sampaiBulan = 12) {
+  const real = realisasiPerRek(ledger, sampaiBulan);
+  const pendapatan = realPrefix(real, '4');
+  const belanja = realPrefix(real, '5');
+  const belanjaModal = realPrefix(real, '5.3');
+  const pembiayaanLain = realPrefix(real, '6.1.9') - realPrefix(real, '6.2.9');
+  return { pendapatan, belanja, belanjaModal, pembiayaanLain, perubahan: pendapatan - (belanja - belanjaModal) + pembiayaanLain };
+}
+
+/** SiLPA tahun berjalan per sumber dana = (pendapatan + penerimaan pembiayaan) − (belanja + pengeluaran pembiayaan). */
+export function silpaPerSumberDana(ledger: Ledger[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const l of ledger) {
+    if (!l.realisasi || !l.kdRek || !l.sumberDana) continue;
+    const kel = kelompokDariRek(l.kdRek);
+    const tanda = kel === 'PENDAPATAN' || kel === 'PEMBIAYAAN1' ? 1 : -1;
+    out[l.sumberDana] = (out[l.sumberDana] ?? 0) + tanda * l.realisasi;
+  }
+  return out;
+}
+
+/**
+ * Jurnal penutup: menutup saldo akun pendapatan (4), belanja (5), dan pembiayaan (6, kecuali SiLPA
+ * yang tidak berjurnal kas) ke akun Surplus/Defisit Tahun Berjalan.
+ */
+export function barisJurnalPenutup(ledger: Ledger[]): JurnalBaris[] {
+  const real = realisasiPerRek(ledger);
+  const out: JurnalBaris[] = [];
+  let surplus = 0;
+  for (const k of [...real.keys()].sort(cmpKode)) {
+    const v = real.get(k)!;
+    if (!v || k === KD_SILPA) continue;
+    const kel = kelompokDariRek(k);
+    if (kel === 'PENDAPATAN' || kel === 'PEMBIAYAAN1') { out.push({ akun: k, debet: v, kredit: 0 }); surplus += v; }
+    else { out.push({ akun: k, debet: 0, kredit: v }); surplus -= v; }
+  }
+  if (surplus > 0) out.push({ akun: AKUN_SURPLUS, debet: 0, kredit: surplus });
+  if (surplus < 0) out.push({ akun: AKUN_SURPLUS, debet: -surplus, kredit: 0 });
+  return out;
+}
+
+/** Postingan sebelum dan sesudah Perubahan APBDes terakhir (untuk laporan semula/menjadi). */
+export function pasanganPerubahan(postings: Posting[]): { semula: Posting; menjadi: Posting } | null {
+  const urut = [...postings].sort((a, b) => a.no - b.no);
+  const menjadi = [...urut].reverse().find((p) => p.jenis === 'PERUBAHAN');
+  if (!menjadi) return null;
+  const semula = [...urut].reverse().find((p) => p.no < menjadi.no);
+  return semula ? { semula, menjadi } : null;
 }

@@ -56,6 +56,9 @@ export const DAFTAR_AKSI = {
   simpanJurnal: { izin: 'tulis', jalankan: (s, a) => L.simpanJurnal(s, a1<typeof L.simpanJurnal>(a)) },
   postingJurnal: { izin: 'tulis', jalankan: (s, a) => L.postingJurnal(s, a1<typeof L.postingJurnal>(a)) },
   hapusJurnal: { izin: 'tulis', jalankan: (s, a) => L.hapusJurnal(s, a1<typeof L.hapusJurnal>(a)) },
+  cekTutupBuku: { izin: 'tulis', jalankan: (s) => L.cekTutupBuku(s) },
+  tutupBuku: { izin: 'tulis', jalankan: (s) => L.tutupBuku(s) },
+  batalTutupBuku: { izin: 'admin', jalankan: (s, a) => L.batalTutupBuku(s, a1<typeof L.batalTutupBuku>(a)) },
   pulihkanBackup: { izin: 'admin', jalankan: (s, a) => L.pulihkanBackup(s, a1<typeof L.pulihkanBackup>(a)) },
 } satisfies Record<string, Def>;
 

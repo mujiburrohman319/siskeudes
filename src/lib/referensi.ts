@@ -259,6 +259,7 @@ export const AKUN_NERACA: Record<string, string> = {
   '1.1.1.02': 'Kas Tunai',
   '1.1.3.01': 'Uang Muka/Panjar Kegiatan',
   '3.1.1.01': 'Ekuitas Saldo Awal',
+  '3.1.2.01': 'Surplus/Defisit Tahun Berjalan',
   '7.1.1.01': 'Utang PPN',
   '7.1.1.02': 'Utang PPh Pasal 21',
   '7.1.1.03': 'Utang PPh Pasal 22',
@@ -279,6 +280,20 @@ export const AKUN_PAJAK: Record<JenisPajak, string> = {
 export const AKUN_KAS = { BANK: '1.1.1.01', TUNAI: '1.1.1.02' } as const;
 export const AKUN_PANJAR = '1.1.3.01';
 export const KD_SILPA = '6.1.1.01';
+export const AKUN_SURPLUS = '3.1.2.01';
 
 /** Kegiatan yang wajib dianggarkan sebelum posting (dapat diubah di Konfigurasi). */
 export const KEGIATAN_WAJIB_DEFAULT = ['1.1.01', '1.1.02', '1.1.05'];
+
+/**
+ * Dasar hukum "Mengingat" bawaan untuk Perdes/Perkades APBDes. Admin Kabupaten menyesuaikan di
+ * Parameter › Setting Konfigurasi (terutama Perda/Perbup setempat).
+ */
+export const DASAR_HUKUM_PERDES = [
+  'Undang-Undang Nomor 6 Tahun 2014 tentang Desa sebagaimana telah diubah terakhir dengan Undang-Undang Nomor 3 Tahun 2024',
+  'Peraturan Pemerintah Nomor 43 Tahun 2014 tentang Peraturan Pelaksanaan Undang-Undang Nomor 6 Tahun 2014 tentang Desa sebagaimana telah diubah terakhir dengan Peraturan Pemerintah Nomor 11 Tahun 2019',
+  'Peraturan Pemerintah Nomor 60 Tahun 2014 tentang Dana Desa yang Bersumber dari Anggaran Pendapatan dan Belanja Negara sebagaimana telah diubah terakhir dengan Peraturan Pemerintah Nomor 8 Tahun 2016',
+  'Peraturan Menteri Dalam Negeri Nomor 111 Tahun 2014 tentang Pedoman Teknis Peraturan di Desa',
+  'Peraturan Menteri Dalam Negeri Nomor 20 Tahun 2018 tentang Pengelolaan Keuangan Desa',
+  'Peraturan Bupati/Wali Kota tentang Pengelolaan Keuangan Desa (sesuaikan nomor dan tahun)',
+];

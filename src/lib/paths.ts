@@ -30,12 +30,12 @@ export type DesaCol = 'perangkat' | 'rekeningBank' | 'rpjm' | 'umum';
 export type TaCol =
   | 'rkp' | 'kegiatan' | 'rincian' | 'posting' | 'spp' | 'penerimaan' | 'setorPajak'
   | 'mutasi' | 'pengembalian' | 'penutupanKas' | 'ledger' | 'jurnal' | 'saldoAwal'
-  | 'counter' | 'audit';
+  | 'counter' | 'audit' | 'tutupBuku' | 'calk';
 
 /** Koleksi desa-tahun yang ikut backup/pulihkan. */
 export const KOLEKSI_TA: TaCol[] = [
   'rkp', 'kegiatan', 'rincian', 'posting', 'spp', 'penerimaan', 'setorPajak', 'mutasi', 'pengembalian',
-  'penutupanKas', 'ledger', 'jurnal', 'saldoAwal', 'counter', 'audit',
+  'penutupanKas', 'ledger', 'jurnal', 'saldoAwal', 'counter', 'audit', 'tutupBuku', 'calk',
 ];
 
 export const desaCol = (c: Pick<Ctx, 'pemdaId' | 'desaId'>, name: DesaCol) => `${P.desa(c)}/${name}`;

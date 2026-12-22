@@ -152,6 +152,9 @@ export interface ProfilDesa {
   tglPerdesApbdes?: string;
   noPerkadesPenjabaran?: string;
   tglPerkadesPenjabaran?: string;
+  namaKetuaBpd?: string;
+  noPerkadesPerubahan?: string;
+  tglPerkadesPerubahan?: string;
 }
 
 export interface KonfigurasiKab {
@@ -159,6 +162,8 @@ export interface KonfigurasiKab {
   kertas: 'A4' | 'F4';
   kegiatanWajib: string[]; // kode kegiatan yang wajib dianggarkan sebelum posting
   wajibLampiran: boolean;
+  /** Dasar hukum "Mengingat" pada batang tubuh Perdes/Perkades APBDes, satu per baris. */
+  dasarHukumPerdes?: string[];
   /** hakMenu[grup][menuKey][aksi] = false berarti tombol disembunyikan */
   hakMenu: Record<string, Record<string, Partial<Record<AksiMenu, boolean>>>>;
 }
@@ -426,7 +431,56 @@ export interface SaldoAwal {
   kasTunai: number;
   panjar: number;
   utangPajak: number;
+  // Kekayaan non-kas per 1 Januari (Laporan Kekayaan Milik Desa tahun lalu). Opsional.
+  piutang?: number;
+  persediaan?: number;
+  investasi?: number; // penyertaan modal desa (BUM Desa)
+  asetTetap?: number;
+  danaCadangan?: number;
+  asetLain?: number;
+  utangLain?: number;
+  /** Diisi otomatis oleh Tutup Buku tahun sebelumnya. */
+  dariTutupBuku?: number;
   keterangan?: string;
+}
+
+/** Hasil tutup buku tahunan: ta/{ta}/tutupBuku/main. */
+export interface TutupBuku {
+  id: string;
+  tgl: string;
+  oleh: string;
+  /** Laporan Kekayaan Milik Desa per 31 Desember. */
+  neraca: Neraca;
+  /** SiLPA per sumber dana (dibawa ke rincian 6.1.1.01 tahun berikut). */
+  silpa: Record<string, number>;
+  jurnalPenutupId: string;
+}
+
+/** Laporan Kekayaan Milik Desa (neraca) dalam rupiah. */
+export interface Neraca {
+  kasBank: number;
+  kasTunai: number;
+  panjar: number;
+  piutang: number;
+  persediaan: number;
+  investasi: number;
+  asetTetap: number;
+  danaCadangan: number;
+  asetLain: number;
+  utangPajak: number;
+  utangLain: number;
+  totalAset: number;
+  totalKewajiban: number;
+  kekayaanBersih: number;
+}
+
+/** Narasi CaLK yang diisi desa: ta/{ta}/calk/main. Bagian kosong diisi teks otomatis. */
+export interface NarasiCalk {
+  pendahuluan?: string;
+  ekonomi?: string;
+  kebijakan?: string;
+  penjelasan?: string;
+  penutup?: string;
 }
 
 export interface JurnalBaris {
@@ -442,6 +496,8 @@ export interface Jurnal {
   uraian: string;
   baris: JurnalBaris[];
   posted: boolean;
+  /** UMUM (default), PENYESUAIAN, atau PENUTUP (dibuat Tutup Buku). */
+  jenis?: 'UMUM' | 'PENYESUAIAN' | 'PENUTUP';
   lampiranUrl?: string;
 }
 

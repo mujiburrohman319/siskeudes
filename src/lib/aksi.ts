@@ -42,3 +42,6 @@ export const simpanJurnal = lewat('simpanJurnal');
 export const postingJurnal = lewat('postingJurnal');
 export const hapusJurnal = lewat('hapusJurnal');
 export const pulihkanBackup = lewat('pulihkanBackup');
+export const cekTutupBuku = lewat('cekTutupBuku');
+export const tutupBuku = lewat('tutupBuku');
+export const batalTutupBuku = lewat('batalTutupBuku');

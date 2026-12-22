@@ -27,7 +27,7 @@ service cloud.firestore {
     // Koleksi desa-tahun yang hanya ditulis server (Cloud Function `layanan`).
     function koleksiServer() {
       return ['ledger', 'spp', 'penerimaan', 'setorPajak', 'mutasi', 'pengembalian', 'posting',
-              'jurnal', 'saldoAwal', 'penutupanKas', 'audit', 'counter'];
+              'jurnal', 'saldoAwal', 'penutupanKas', 'audit', 'counter', 'tutupBuku'];
     }
 
     match /users/{uid} {

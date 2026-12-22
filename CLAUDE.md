@@ -43,4 +43,4 @@ React 18 + TypeScript (strict) + Vite 5 + Ant Design 5 + Firebase 11 (Auth, Fire
 4. R2 features from the PRD: Daftar Nominatif Siltap (SPP ber-DN, ekspor-impor), XML bukti potong PPh Unifikasi (Coretax), pembiayaan RPJM→RKP→anggaran link, pesan statis per desa, monitoring realisasi.
 5. R3: Ekspor OMSPAN (Excel cut-off), import Siskeudes desktop DB, modul pengawasan (Siswaskeudes-like), BigQuery.
 7. Verify reference code lists (`src/lib/referensi.ts`) against the official Permendagri 20/2018 lampiran + SE Mendagri 100.3.2.3/4716/SJ (2026).
-8. Tutup buku tahunan + carry-forward SiLPA/saldo to next TA.
+8. ~~Tutup buku tahunan + carry-forward SiLPA/saldo~~ done (/ in layanan,  server-write-only; next TA ,  reads previous ). A TA with tutupBuku rejects posting, jurnal, saldo awal and buka kas.

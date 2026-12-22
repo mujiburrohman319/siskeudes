@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { isiContohApbdes, konfigurasiDefault, seedDemo, DEMO_PEMDA } from '../seed';
 import { createLocalStore } from '../store/local';
 import type { Ctx } from '../paths';
-import type { Desa, Spp } from '../types';
+import * as L from '../layanan';
+import { hitungNeraca, neracaAwal, surplusKekayaan, totalAnggaran } from '../keuangan';
+import type { Desa, RincianAnggaran, Spp } from '../types';
 import { DAFTAR_LAPORAN, buatLaporan } from './generator';
 import type { DataLap } from './data';
 import { definisiPdf } from './pdf';
@@ -14,6 +16,14 @@ async function data(): Promise<DataLap> {
   await seedDemo(store, ta);
   const ctx: Ctx = { pemdaId: DEMO_PEMDA, desaId: 'desa01', ta };
   await isiContohApbdes(store, ctx, 'uji', { posting: true, transaksi: true });
+  // Perubahan APBDes: pendapatan dan belanja masing-masing bertambah 5 jt di bulan Desember.
+  const s = { store, ctx, oleh: 'uji' };
+  const rinc = await store.list<RincianAnggaran>(`pemda/${DEMO_PEMDA}/desa/desa01/ta/${ta}/rincian`);
+  for (const kel of ['PENDAPATAN', 'BELANJA'] as const) {
+    const r = rinc.find((x) => x.kelompok === kel)!;
+    await L.simpanRincian(s, { ...r, rab: [...r.rab, { uraian: 'Tambahan perubahan', volume: 1, satuan: 'Ls', harga: 5_000_000 }], rak: r.rak.map((x, i) => (i === 11 ? x + 5_000_000 : x)) });
+  }
+  await L.postingApbdes(s, { jenis: 'PERUBAHAN', tgl: `${ta}-09-01`, dasarHukum: `2 Tahun ${ta}`, tglDasarHukum: `${ta}-08-30` }, []);
   const { ambilDataDari } = await import('./data');
   const desa = (await store.get<Desa>(`pemda/${DEMO_PEMDA}/desa/desa01`))!;
   return ambilDataDari(store, ctx, desa, konfigurasiDefault());
@@ -67,5 +77,42 @@ describe('laporan', () => {
     const j = t.baris[t.baris.length - 1].sel;
     expect(j[2]).toBe(j[3]);
   });
-});
 
+  it('Laporan Kekayaan Milik Desa: seimbang, kas = BKU, perubahan kekayaan = realisasi', async () => {
+    const d = await data();
+    const n = hitungNeraca(d.ledger, d.saldoAwal);
+    expect(n.totalAset).toBe(n.totalKewajiban + n.kekayaanBersih);
+    expect(n.kasBank + n.kasTunai).toBe(113_880_000); // sama dengan saldo akhir BKU
+    expect(n.utangPajak).toBe(80_000);
+    expect(n.kekayaanBersih - neracaAwal(d.saldoAwal).kekayaanBersih).toBe(surplusKekayaan(d.ledger).perubahan);
+    const l = buatLaporan('neraca', d, { bulan: 12 });
+    const t = l.blok[0];
+    if (t.jenis !== 'tabel') throw new Error();
+    const aset = t.baris.find((b) => b.sel[1] === 'JUMLAH ASET')!.sel[2];
+    const pasiva = t.baris.find((b) => b.sel[1] === 'JUMLAH KEWAJIBAN DAN KEKAYAAN BERSIH')!.sel[2];
+    expect(aset).toBe(pasiva);
+  });
+
+  it('Perubahan APBDes: kolom menjadi = posting perubahan, selisih = menjadi − semula', async () => {
+    const d = await data();
+    const l = buatLaporan('apbdesPerubahan', d);
+    const t = l.blok.find((b) => b.jenis === 'tabel');
+    if (t?.jenis !== 'tabel') throw new Error();
+    const bel = t.baris.find((b) => b.sel[1] === 'JUMLAH BELANJA')!.sel;
+    expect(bel[3]).toBe(totalAnggaran(d.posting!.rincian).belanja);
+    expect(bel[4]).toBe(5_000_000);
+    expect(Number(bel[3]) - Number(bel[2])).toBe(5_000_000);
+  });
+
+  it('Perdes APBDes memuat batang tubuh, dasar hukum, dan lampiran', async () => {
+    const d = await data();
+    const l = buatLaporan('perdesApbdes', d);
+    const teks = l.blok.filter((b) => b.jenis === 'teks').map((b) => (b.jenis === 'teks' ? b.teks : ''));
+    expect(teks).toContain('MEMUTUSKAN:');
+    expect(teks.some((x) => x.startsWith('PERATURAN DESA'))).toBe(true);
+    expect(l.blok.some((b) => b.jenis === 'kv' && b.pasangan[0][1].includes('Nomor 20 Tahun 2018'))).toBe(true);
+    expect(l.blok.some((b) => b.jenis === 'halaman')).toBe(true);
+    const pr = buatLaporan('perdesPerubahan', d);
+    expect(pr.blok.some((b) => b.jenis === 'tabel' && b.kolom.some((k) => k.judul === 'Semula'))).toBe(true);
+  });
+});

@@ -8,7 +8,7 @@ import { taCol, type Ctx } from './paths';
 import { DEMO_PEMDA, isiContohApbdes, seedDemo } from './seed';
 import { createLocalStore } from './store/local';
 import type { DataStore } from './store/types';
-import type { Ledger, Posting, SaldoAwal } from './types';
+import type { Jurnal, Ledger, Posting, RincianAnggaran, SaldoAwal, TutupBuku } from './types';
 
 const TA = 2026;
 const ctx: Ctx = { pemdaId: DEMO_PEMDA, desaId: 'desa01', ta: TA };
@@ -137,6 +137,58 @@ describe('Penatausahaan', () => {
 
   it('jurnal manual harus seimbang', async () => {
     await expect(L.simpanJurnal(s, { tgl: `${TA}-03-01`, uraian: 'x', baris: [{ akun: '1.1.1.01', debet: 10, kredit: 0 }, { akun: '3.1.1.01', debet: 0, kredit: 9 }] })).rejects.toThrow(/seimbang/);
+  });
+});
+
+describe('Tutup buku tahunan', () => {
+  beforeEach(async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: true, transaksi: true });
+  });
+
+  it('ditolak sebelum 12 bulan kas ditutup', async () => {
+    await expect(L.tutupBuku(s)).rejects.toThrow(/Penutupan kas bulan 1, 2/);
+  });
+
+  it('jurnal penutup seimbang, saldo awal & SiLPA terbawa ke tahun berikut, tahun terkunci', async () => {
+    for (let b = 1; b <= 12; b++) await L.tutupKasBulanan(s, b);
+    const cek = await L.cekTutupBuku(s);
+    expect(cek.filter((m) => m.level === 'error')).toEqual([]);
+    expect(cek.some((m) => /Pajak 80\.000/.test(m.pesan))).toBe(true);
+    const r = await L.tutupBuku(s);
+    expect(r.saldoBerikut).toBe(true);
+    // Jurnal penutup terposting dan seimbang.
+    const j = (await store.get<Jurnal>(`${taCol(ctx, 'jurnal')}/penutup`))!;
+    expect(j.posted).toBe(true);
+    expect(j.baris.reduce((t, b) => t + b.debet, 0)).toBe(j.baris.reduce((t, b) => t + b.kredit, 0));
+    // Saldo awal TA berikut = neraca 31 Desember.
+    const ctx2 = { ...ctx, ta: TA + 1 };
+    const sa = (await store.get<SaldoAwal>(`${taCol(ctx2, 'saldoAwal')}/main`))!;
+    expect(sa.kasBank + sa.kasTunai).toBe(113_880_000);
+    expect(sa.utangPajak).toBe(80_000);
+    expect(sa.dariTutupBuku).toBe(TA);
+    // SiLPA per sumber dana: total = SiLPA LRA (113,8 jt).
+    const tb = (await store.get<TutupBuku>(`${taCol(ctx, 'tutupBuku')}/main`))!;
+    expect(Object.values(tb.silpa).reduce((t, x) => t + x, 0)).toBe(113_800_000);
+    // Rincian SiLPA otomatis TA berikut terisi nilainya.
+    const s2 = { ...s, ctx: ctx2 };
+    await L.buatSilpaOtomatis(s2, ['ADD']);
+    const silpaAdd = (await store.list<RincianAnggaran>(taCol(ctx2, 'rincian'))).find((x) => x.kdRek === '6.1.1.01' && x.sumberDana === 'ADD')!;
+    expect(silpaAdd.nilai).toBe(tb.silpa.ADD);
+    // Tahun yang sudah tutup buku terkunci.
+    await expect(L.postingApbdes(s, { jenis: 'PERGESERAN', tgl: `${TA}-12-31`, dasarHukum: 'x' }, [])).rejects.toThrow(/tutup buku/);
+    await expect(L.bukaTutupKas(s, 12)).rejects.toThrow(/tutup buku/);
+    await expect(L.tutupBuku(s)).rejects.toThrow(/sudah tutup buku/);
+  });
+
+  it('batal tutup buku menghapus jurnal penutup dan saldo awal bawaan', async () => {
+    for (let b = 1; b <= 12; b++) await L.tutupKasBulanan(s, b);
+    await L.tutupBuku(s);
+    await expect(L.batalTutupBuku(s, '')).rejects.toThrow(/alasan/);
+    await L.batalTutupBuku(s, 'Koreksi pajak');
+    expect(await store.get(`${taCol(ctx, 'tutupBuku')}/main`)).toBeNull();
+    expect(await store.get(`${taCol(ctx, 'jurnal')}/penutup`)).toBeNull();
+    expect(await store.get(`${taCol({ ...ctx, ta: TA + 1 }, 'saldoAwal')}/main`)).toBeNull();
+    await L.bukaTutupKas(s, 12);
   });
 });
 

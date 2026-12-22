@@ -38,8 +38,11 @@ export default function DataUmum() {
             <Col md={6}><Form.Item name="tglPerdesApbdes" label="Tanggal Perdes"><DateInput /></Form.Item></Col>
             <Col md={6}><Form.Item name="noPerkadesPenjabaran" label="No. Perkades Penjabaran"><Input /></Form.Item></Col>
             <Col md={6}><Form.Item name="tglPerkadesPenjabaran" label="Tanggal Perkades"><DateInput /></Form.Item></Col>
+            <Col md={8}><Form.Item name="namaKetuaBpd" label="Nama Ketua BPD"><Input /></Form.Item></Col>
+            <Col md={8}><Form.Item name="noPerkadesPerubahan" label="No. Perkades Penjabaran Perubahan"><Input /></Form.Item></Col>
+            <Col md={8}><Form.Item name="tglPerkadesPerubahan" label="Tanggal Perkades Perubahan"><DateInput /></Form.Item></Col>
           </Row>
-          <Typography.Paragraph type="secondary">Nomor Perdes APBDes awal dipakai pada cetakan SPP1, termasuk setelah ada Perkades perubahan (fitur 2.0.8 no. 18).</Typography.Paragraph>
+          <Typography.Paragraph type="secondary">Nomor Perdes APBDes awal dipakai pada cetakan SPP1, termasuk setelah ada Perkades perubahan (fitur 2.0.8 no. 18). Nomor Perdes Perubahan diambil dari dasar hukum posting Perubahan.</Typography.Paragraph>
           {!ro && <Button type="primary" htmlType="submit">Simpan</Button>}
         </Form>
       </Card>

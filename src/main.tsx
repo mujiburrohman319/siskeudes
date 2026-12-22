@@ -21,6 +21,7 @@ import Rak from './pages/anggaran/Rak';
 import Rincian from './pages/anggaran/Rincian';
 import Jurnal from './pages/buku/Jurnal';
 import SaldoAwal from './pages/buku/SaldoAwal';
+import TutupBuku from './pages/buku/TutupBuku';
 import HakMenu from './pages/file/HakMenu';
 import Users from './pages/file/Users';
 import LaporanPage from './pages/laporan/Laporan';
@@ -72,6 +73,7 @@ function Shell() {
         <Route path="/tu/mutasi" element={<Mutasi />} />
         <Route path="/tu/pengembalian" element={<Pengembalian />} />
         <Route path="/buku/saldo-awal" element={<SaldoAwal />} />
+        <Route path="/buku/tutup-buku" element={<TutupBuku />} />
         <Route path="/buku/jurnal" element={<Jurnal />} />
         <Route path="/laporan" element={<LaporanPage />} />
         <Route path="/tools/monitoring" element={<Monitoring />} />

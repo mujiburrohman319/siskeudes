@@ -62,6 +62,7 @@ export const MENU: MenuGroup[] = [
     key: 'pembukuan', label: 'Pembukuan', items: [
       { key: 'saldoawal', path: '/buku/saldo-awal', label: 'Saldo Awal', desa: true },
       { key: 'jurnal', path: '/buku/jurnal', label: 'Jurnal', desa: true },
+      { key: 'tutupbuku', path: '/buku/tutup-buku', label: 'Tutup Buku & CaLK', desa: true },
     ],
   },
   {

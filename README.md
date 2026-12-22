@@ -83,7 +83,8 @@ Emulator lokal: `firebase emulators:start` lalu set `VITE_USE_EMULATOR=true` di 
 - **Penganggaran**: kegiatan, isian anggaran + RAB, SiLPA otomatis per sumber dana, RAK bulanan, posting Awal/Pergeseran/Perubahan dengan status kegiatan wajib.
 - **Penatausahaan**: penerimaan, SPP Panjar/Definitif/Pembiayaan dengan alur verifikasi → persetujuan → pencairan → SPJ, kontrol sisa pagu & RAK, pajak (pungut/setor), mutasi kas, penutupan kas bulanan, pengembalian belanja, tautan bukti.
 - **Pembukuan**: saldo awal, jurnal otomatis (basis kas), jurnal umum dengan posting.
-- **Laporan** (PDF & Excel, watermark DRAFT): 26 laporan, antara lain RPJM, RKP, APBDes, Penjabaran, RAB, RAK, DPA, SPP1/2/3, Kuitansi, Register SPP/Kuitansi, BKU, Buku Bank/Tunai/Pajak/Panjar/Kegiatan, Rekap Siltap, Jurnal, Buku Besar, Neraca Saldo, LRA Semester/Tahunan, LRA per Sumber Dana, LPJ.
+- **Tutup Buku & CaLK** (Pembukuan): syarat 12 bulan kas ditutup, jurnal penutup otomatis, Laporan Kekayaan Milik Desa per 31 Desember, saldo awal + SiLPA per sumber dana dibawa ke TA berikut, tahun terkunci (batal hanya Admin Kabupaten). Narasi CaLK bisa diisi atau dibiarkan otomatis.
+- **Laporan** (PDF & Excel, watermark DRAFT): 34 laporan, antara lain RPJM, RKP, APBDes, Penjabaran, Perdes/Perkades APBDes (batang tubuh + lampiran), Perubahan APBDes semula/menjadi, Perdes/Perkades Perubahan, Laporan Kekayaan Milik Desa, CaLK, RAB, RAK, DPA, SPP1/2/3, Kuitansi, Register SPP/Kuitansi, BKU, Buku Bank/Tunai/Pajak/Panjar/Kegiatan, Rekap Siltap, Jurnal, Buku Besar, Neraca Saldo, LRA Semester/Tahunan, LRA per Sumber Dana, LPJ.
 - **Tools**: Monitoring (posting & penutupan kas per desa), Pesan Teks, Kunci Transaksi Desa, Backup/Restore JSON, data simulasi, jejak audit.
 
 ## Catatan penting

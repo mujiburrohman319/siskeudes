@@ -19,11 +19,11 @@ function Pratinjau({ l }: { l: Laporan }) {
       {l.judul.map((j, i) => <div key={i} style={{ textAlign: 'center', fontWeight: i ? 400 : 700, fontSize: i ? 12 : 14 }}>{j}</div>)}
       <div style={{ height: 12 }} />
       {l.blok.map((b, bi) => {
-        if (b.jenis === 'teks') return <p key={bi} style={{ fontWeight: b.tebal ? 700 : 400, fontStyle: b.miring ? 'italic' : undefined, textAlign: b.rata === 'tengah' ? 'center' : b.rata === 'kanan' ? 'right' : 'left' }}>{b.teks}</p>;
+        if (b.jenis === 'teks') return <p key={bi} style={{ whiteSpace: 'pre-line', fontWeight: b.tebal ? 700 : 400, fontStyle: b.miring ? 'italic' : undefined, textAlign: b.rata === 'tengah' ? 'center' : b.rata === 'kanan' ? 'right' : 'left' }}>{b.teks}</p>;
         if (b.jenis === 'garis') return <hr key={bi} style={{ borderStyle: 'dashed' }} />;
         if (b.jenis === 'halaman') return <div key={bi} style={{ borderTop: '2px dotted #bbb', margin: '24px 0' }} />;
         if (b.jenis === 'kv') return (
-          <table key={bi} style={{ marginBottom: 8 }}><tbody>{b.pasangan.map(([k, v]) => <tr key={k}><td style={{ paddingRight: 8, verticalAlign: 'top', whiteSpace: 'nowrap' }}>{k}</td><td style={{ verticalAlign: 'top' }}>:</td><td style={{ paddingLeft: 6 }}>{v}</td></tr>)}</tbody></table>
+          <table key={bi} style={{ marginBottom: 8 }}><tbody>{b.pasangan.map(([k, v]) => <tr key={k}><td style={{ paddingRight: 8, verticalAlign: 'top', whiteSpace: 'nowrap' }}>{k}</td><td style={{ verticalAlign: 'top' }}>:</td><td style={{ paddingLeft: 6, whiteSpace: 'pre-line' }}>{v}</td></tr>)}</tbody></table>
         );
         if (b.jenis === 'ttd') return (
           <div key={bi} style={{ display: 'flex', marginTop: 16 }}>{b.kolom.map((t, i) => (

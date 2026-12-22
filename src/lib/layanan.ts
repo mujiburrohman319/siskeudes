@@ -4,15 +4,16 @@
 // tanpa mengubah logikanya.
 import { bulanDari, padNo, sekarangISO, sum, uid } from './format';
 import {
-  cekPeriodeTerbuka, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab, petaAnggaran, postingTerakhir,
-  realisasiPerKey, saldoKas, saldoPajak, sisaPagu, totalAnggaran, validasiPosting,
+  barisJurnalPenutup, cekPeriodeTerbuka, hitungNeraca, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab,
+  petaAnggaran, postingTerakhir, realisasiPerKey, saldoKas, saldoPajak, saldoPanjar, silpaPerSumberDana, sisaPagu,
+  totalAnggaran, validasiPosting,
 } from './keuangan';
 import { KOLEKSI_TA, P, taCol, taDoc, type Ctx, type TaCol } from './paths';
 import { KD_SILPA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
 import type {
   BuktiPengeluaran, JenisKas, JenisPosting, Jurnal, Ledger, Mutasi, Penerimaan, Pengembalian,
-  PenutupanKas, Posting, RincianAnggaran, SaldoAwal, SetorPajak, Spp,
+  PenutupanKas, Posting, RincianAnggaran, SaldoAwal, SetorPajak, Spp, TutupBuku,
 } from './types';
 
 export interface Sesi {
@@ -52,6 +53,13 @@ async function nomor(s: Sesi, jenis: string): Promise<string> {
 
 async function penutupan(s: Sesi) {
   return list<PenutupanKas>(s, 'penutupanKas');
+}
+
+/** Lempar galat bila tahun anggaran sudah tutup buku. */
+async function cekBelumTutupBuku(s: Sesi) {
+  if (await get<TutupBuku>(s, 'tutupBuku', 'main')) {
+    throw new Error(`Tahun anggaran ${s.ctx.ta} sudah tutup buku. Minta Admin Kabupaten membatalkan tutup buku bila perlu koreksi.`);
+  }
 }
 
 async function anggaranBerlaku(s: Sesi) {
@@ -101,17 +109,20 @@ export async function simpanRak(s: Sesi, id: string, rak: number[]) {
 /** Otomatisasi rincian SiLPA 6.1.1.01 untuk setiap sumber dana (fitur 2.0.8 no. 10). */
 export async function buatSilpaOtomatis(s: Sesi, sumberDana: string[]): Promise<number> {
   const semua = await list<RincianAnggaran>(s, 'rincian');
+  // Nilai diambil dari Tutup Buku tahun sebelumnya bila ada.
+  const lalu = await s.store.get<TutupBuku>(taDoc({ ...s.ctx, ta: s.ctx.ta - 1 }, 'tutupBuku', 'main'));
   const ops: WriteOp[] = [];
   for (const sd of sumberDana) {
     if (semua.some((r) => r.kdRek === KD_SILPA && r.sumberDana === sd)) continue;
     const id = uid('r');
+    const nilai = Math.max(0, lalu?.silpa?.[sd] ?? 0);
     ops.push({
       type: 'set',
       path: taDoc(s.ctx, 'rincian', id),
       data: {
         kelompok: 'PEMBIAYAAN1', kdRek: KD_SILPA, sumberDana: sd,
-        rab: [{ uraian: `SiLPA ${sd} tahun ${s.ctx.ta - 1}`, volume: 1, satuan: 'Tahun', harga: 0 }],
-        nilai: 0, rak: Array(12).fill(0),
+        rab: [{ uraian: `SiLPA ${sd} tahun ${s.ctx.ta - 1}`, volume: 1, satuan: 'Tahun', harga: nilai }],
+        nilai, rak: [nilai, ...Array(11).fill(0)],
       },
     });
   }
@@ -124,6 +135,7 @@ export async function postingApbdes(
   inp: { jenis: JenisPosting; tgl: string; dasarHukum: string; tglDasarHukum?: string },
   kegiatanWajib: string[],
 ) {
+  await cekBelumTutupBuku(s);
   const rincian = await list<RincianAnggaran>(s, 'rincian');
   const postings = await list<Posting>(s, 'posting');
   if (!inp.dasarHukum?.trim()) throw new Error('Isi nomor Perdes/Perkades sebagai dasar posting.');
@@ -145,6 +157,7 @@ export async function postingApbdes(
 }
 
 export async function batalPostingTerakhir(s: Sesi) {
+  await cekBelumTutupBuku(s);
   const postings = await list<Posting>(s, 'posting');
   const p = postingTerakhir(postings);
   if (!p) throw new Error('Belum ada posting.');
@@ -470,6 +483,7 @@ export async function tutupKasBulanan(s: Sesi, bulan: number) {
 }
 
 export async function bukaTutupKas(s: Sesi, bulan: number) {
+  await cekBelumTutupBuku(s);
   const tutup = await penutupan(s);
   const maks = Math.max(0, ...tutup.map((t) => t.bulan));
   if (bulan !== maks) throw new Error('Hanya penutupan kas bulan terakhir yang dapat dibuka.');
@@ -497,6 +511,7 @@ export async function kunciPenutupan(s: Sesi, bulan: number, kunci: boolean, ala
 // ===================== PEMBUKUAN =====================
 
 export async function simpanSaldoAwal(s: Sesi, d: SaldoAwal) {
+  await cekBelumTutupBuku(s);
   const tutup = await penutupan(s);
   if (tutup.length) throw new Error('Saldo awal tidak dapat diubah setelah ada penutupan kas.');
   await s.store.write([
@@ -506,6 +521,8 @@ export async function simpanSaldoAwal(s: Sesi, d: SaldoAwal) {
 }
 
 export async function simpanJurnal(s: Sesi, j: Omit<Jurnal, 'id' | 'no' | 'posted'> & { id?: string }) {
+  await cekBelumTutupBuku(s);
+  if (j.jenis === 'PENUTUP') throw new Error('Jurnal penutup dibuat otomatis oleh Tutup Buku.');
   cekPeriodeTerbuka(j.tgl, await penutupan(s), s.ctx.ta);
   const baris = j.baris.filter((b) => b.akun && (b.debet || b.kredit));
   if (baris.length < 2) throw new Error('Jurnal minimal dua baris.');
@@ -523,6 +540,7 @@ export async function simpanJurnal(s: Sesi, j: Omit<Jurnal, 'id' | 'no' | 'poste
 }
 
 export async function postingJurnal(s: Sesi, id: string) {
+  await cekBelumTutupBuku(s);
   const j = await get<Jurnal>(s, 'jurnal', id);
   if (!j) return;
   cekPeriodeTerbuka(j.tgl, await penutupan(s), s.ctx.ta);
@@ -533,6 +551,7 @@ export async function postingJurnal(s: Sesi, id: string) {
 }
 
 export async function hapusJurnal(s: Sesi, id: string) {
+  await cekBelumTutupBuku(s);
   const j = await get<Jurnal>(s, 'jurnal', id);
   if (!j) return;
   if (j.posted) throw new Error('Jurnal yang sudah diposting tidak dapat dihapus.');
@@ -559,4 +578,87 @@ export async function pulihkanBackup(s: Sesi, data: Record<string, { id: string 
   ops.push(auditOp(s, 'PULIHKAN_BACKUP', 'backup', `${ops.length} dokumen`));
   await s.store.write(ops);
   return ops.length - 1;
+}
+
+// ===================== TUTUP BUKU TAHUNAN =====================
+
+/** Pemeriksaan sebelum tutup buku: error menghalangi, peringatan hanya ditampilkan. */
+export async function cekTutupBuku(s: Sesi): Promise<{ level: 'error' | 'warning'; pesan: string }[]> {
+  const out: { level: 'error' | 'warning'; pesan: string }[] = [];
+  if (await get<TutupBuku>(s, 'tutupBuku', 'main')) out.push({ level: 'error', pesan: `Tahun anggaran ${s.ctx.ta} sudah tutup buku.` });
+  const tutup = await penutupan(s);
+  const belum = Array.from({ length: 12 }, (_, i) => i + 1).filter((b) => !tutup.some((t) => t.bulan === b));
+  if (belum.length) out.push({ level: 'error', pesan: `Penutupan kas bulan ${belum.join(', ')} belum dilakukan.` });
+  if (!postingTerakhir(await list<Posting>(s, 'posting'))) out.push({ level: 'error', pesan: 'APBDes belum diposting.' });
+  const spp = await list<Spp>(s, 'spp');
+  const gantung = spp.filter((x) => ['DRAFT', 'DIVERIFIKASI', 'DISETUJUI'].includes(x.status));
+  if (gantung.length) out.push({ level: 'warning', pesan: `${gantung.length} SPP belum dicairkan (${gantung.map((x) => x.noSpp).join(', ')}) dan tidak ikut terbawa.` });
+  const ledger = await list<Ledger>(s, 'ledger');
+  const awal = await get<SaldoAwal>(s, 'saldoAwal', 'main');
+  const panjar = saldoPanjar(ledger, awal?.panjar ?? 0);
+  if (panjar) out.push({ level: 'warning', pesan: `Panjar ${panjar.toLocaleString('id-ID')} belum di-SPJ-kan; dibawa sebagai saldo awal panjar tahun ${s.ctx.ta + 1}.` });
+  const pajak = sum(Object.values(saldoPajak(ledger)), (x) => x) + (awal?.utangPajak ?? 0);
+  if (pajak) out.push({ level: 'warning', pesan: `Pajak ${pajak.toLocaleString('id-ID')} belum disetor; dibawa sebagai utang pajak tahun ${s.ctx.ta + 1}.` });
+  if ((await list<Jurnal>(s, 'jurnal')).some((j) => !j.posted)) out.push({ level: 'error', pesan: 'Masih ada jurnal yang belum diposting.' });
+  return out;
+}
+
+/**
+ * Tutup buku: membuat jurnal penutup, menyimpan Laporan Kekayaan Milik Desa per 31 Desember,
+ * dan menulis saldo awal + SiLPA per sumber dana untuk tahun anggaran berikutnya.
+ */
+export async function tutupBuku(s: Sesi) {
+  const masalah = await cekTutupBuku(s);
+  const err = masalah.filter((m) => m.level === 'error');
+  if (err.length) throw new Error(err.map((m) => m.pesan).join('\n'));
+  const ledger = await list<Ledger>(s, 'ledger');
+  const awal = await get<SaldoAwal>(s, 'saldoAwal', 'main');
+  const neraca = hitungNeraca(ledger, awal);
+  const silpa = silpaPerSumberDana(ledger);
+  const tgl = `${s.ctx.ta}-12-31`;
+  const jId = 'penutup';
+  const jurnal: Jurnal = { id: jId, no: `PENUTUP/${s.ctx.ta}`, tgl, uraian: `Jurnal penutup tahun anggaran ${s.ctx.ta}`, baris: barisJurnalPenutup(ledger), posted: true, jenis: 'PENUTUP' };
+  const tb: TutupBuku = { id: 'main', tgl: sekarangISO(), oleh: s.oleh, neraca, silpa, jurnalPenutupId: jId };
+  const ctxBerikut = { ...s.ctx, ta: s.ctx.ta + 1 };
+  const ops: WriteOp[] = [
+    { type: 'set', path: taDoc(s.ctx, 'jurnal', jId), data: jurnal },
+    { type: 'set', path: taDoc(s.ctx, 'tutupBuku', 'main'), data: tb },
+    auditOp(s, 'TUTUP_BUKU', 'main', `Kekayaan bersih ${neraca.kekayaanBersih}`),
+    monitoringOp(s, { tutupBuku: true }),
+  ];
+  // Saldo awal tahun berikut ditimpa hanya bila tahun itu belum ada penutupan kas.
+  const tutupBerikut = await s.store.list<PenutupanKas>(taCol(ctxBerikut, 'penutupanKas'));
+  let saldoBerikut = false;
+  if (!tutupBerikut.length) {
+    const sa: SaldoAwal = {
+      kasBank: neraca.kasBank, kasTunai: neraca.kasTunai, panjar: neraca.panjar, utangPajak: neraca.utangPajak,
+      piutang: neraca.piutang, persediaan: neraca.persediaan, investasi: neraca.investasi, asetTetap: neraca.asetTetap,
+      danaCadangan: neraca.danaCadangan, asetLain: neraca.asetLain, utangLain: neraca.utangLain,
+      dariTutupBuku: s.ctx.ta, keterangan: `Dibawa dari Tutup Buku TA ${s.ctx.ta}`,
+    };
+    ops.push({ type: 'set', path: taDoc(ctxBerikut, 'saldoAwal', 'main'), data: sa });
+    saldoBerikut = true;
+  }
+  await s.store.write(ops);
+  return { neraca, silpa, saldoBerikut, peringatan: masalah.filter((m) => m.level === 'warning').map((m) => m.pesan) };
+}
+
+/** Batalkan tutup buku (Admin Kabupaten), selama tahun berikut belum menutup kas. */
+export async function batalTutupBuku(s: Sesi, alasan: string) {
+  if (!alasan?.trim()) throw new Error('Isi alasan membatalkan tutup buku.');
+  const tb = await get<TutupBuku>(s, 'tutupBuku', 'main');
+  if (!tb) throw new Error('Tahun anggaran ini belum tutup buku.');
+  const ctxBerikut = { ...s.ctx, ta: s.ctx.ta + 1 };
+  if ((await s.store.list<PenutupanKas>(taCol(ctxBerikut, 'penutupanKas'))).length) {
+    throw new Error(`Tahun ${ctxBerikut.ta} sudah ada penutupan kas; buka penutupan kas tahun tersebut terlebih dahulu.`);
+  }
+  const ops: WriteOp[] = [
+    { type: 'delete', path: taDoc(s.ctx, 'tutupBuku', 'main') },
+    { type: 'delete', path: taDoc(s.ctx, 'jurnal', tb.jurnalPenutupId) },
+    auditOp(s, 'BATAL_TUTUP_BUKU', 'main', alasan),
+    monitoringOp(s, { tutupBuku: false }),
+  ];
+  const saBerikut = await s.store.get<SaldoAwal>(taDoc(ctxBerikut, 'saldoAwal', 'main'));
+  if (saBerikut?.dariTutupBuku === s.ctx.ta) ops.push({ type: 'delete', path: taDoc(ctxBerikut, 'saldoAwal', 'main') });
+  await s.store.write(ops);
 }

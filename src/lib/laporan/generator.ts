@@ -1,8 +1,10 @@
 // Penyusun laporan: dari data mentah menjadi model Laporan.
-import { BULAN, padNo, sum, terbilang, tglID, tglPanjang } from '../format';
-import { cmpKode, jurnalDariLedger, keyRinci, realisasiPerKey } from '../keuangan';
-import { PAJAK_LABEL } from '../referensi';
-import type { BuktiPengeluaran, JenisKas, JurnalBaris, Ledger, SnapshotRincian, Spp } from '../types';
+import { BULAN, padNo, rp, sum, terbilang, tglID, tglPanjang } from '../format';
+import {
+  cmpKode, hitungNeraca, jurnalDariLedger, keyRinci, neracaAwal, pasanganPerubahan, realisasiPerKey, surplusKekayaan, totalAnggaran,
+} from '../keuangan';
+import { DASAR_HUKUM_PERDES, PAJAK_LABEL } from '../referensi';
+import type { BuktiPengeluaran, JenisKas, JurnalBaris, Ledger, Neraca, Posting, SnapshotRincian, Spp } from '../types';
 import type { DataLap } from './data';
 import type { BarisLap, Blok, DefLaporan, Kolom, Laporan, Ttd } from './model';
 
@@ -11,6 +13,12 @@ export const DAFTAR_LAPORAN: DefLaporan[] = [
   { kode: 'rkp', nama: 'RKP Desa', grup: 'Perencanaan' },
   { kode: 'apbdes', nama: 'APBDes (Lampiran Perdes)', grup: 'Penganggaran' },
   { kode: 'penjabaran', nama: 'Penjabaran APBDes (Lampiran Perkades)', grup: 'Penganggaran' },
+  { kode: 'perdesApbdes', nama: 'Peraturan Desa tentang APBDes (batang tubuh + lampiran)', grup: 'Penganggaran' },
+  { kode: 'perkadesPenjabaran', nama: 'Peraturan Kepala Desa tentang Penjabaran APBDes', grup: 'Penganggaran' },
+  { kode: 'apbdesPerubahan', nama: 'Perubahan APBDes (Semula / Menjadi)', grup: 'Penganggaran' },
+  { kode: 'penjabaranPerubahan', nama: 'Penjabaran Perubahan APBDes (Semula / Menjadi)', grup: 'Penganggaran' },
+  { kode: 'perdesPerubahan', nama: 'Peraturan Desa tentang Perubahan APBDes', grup: 'Penganggaran' },
+  { kode: 'perkadesPerubahan', nama: 'Peraturan Kepala Desa tentang Penjabaran Perubahan APBDes', grup: 'Penganggaran' },
   { kode: 'rab', nama: 'Rencana Anggaran Biaya (RAB) per Kegiatan', grup: 'Penganggaran', param: ['kegiatan'] },
   { kode: 'rak', nama: 'Rencana Anggaran Kas Desa (per Triwulan)', grup: 'Penganggaran' },
   { kode: 'dpa', nama: 'Dokumen Pelaksanaan Anggaran (DPA)', grup: 'Penganggaran', param: ['kegiatan'] },
@@ -30,9 +38,11 @@ export const DAFTAR_LAPORAN: DefLaporan[] = [
   { kode: 'jurnal', nama: 'Jurnal', grup: 'Pembukuan', param: ['bulan'] },
   { kode: 'bukuBesar', nama: 'Buku Besar', grup: 'Pembukuan', param: ['bulan', 'akun'] },
   { kode: 'neracaSaldo', nama: 'Neraca Saldo', grup: 'Pembukuan', param: ['bulan'] },
+  { kode: 'neraca', nama: 'Laporan Kekayaan Milik Desa (Neraca)', grup: 'Pembukuan', param: ['bulan'] },
   { kode: 'lra', nama: 'Laporan Realisasi Pelaksanaan APBDes', grup: 'Pertanggungjawaban', param: ['semester'] },
   { kode: 'lraSumberDana', nama: 'Laporan Realisasi per Sumber Dana', grup: 'Pertanggungjawaban', param: ['semester'] },
   { kode: 'lpj', nama: 'LPJ Realisasi Pelaksanaan APBDes (Tahunan)', grup: 'Pertanggungjawaban' },
+  { kode: 'calk', nama: 'Catatan atas Laporan Keuangan (CaLK)', grup: 'Pertanggungjawaban' },
 ];
 
 export interface ParamLap {
@@ -191,6 +201,230 @@ function sppDok(d: DataLap, id?: string): Spp {
 }
 const sppDraft = (s: Spp) => !['DICAIRKAN', 'SELESAI'].includes(s.status);
 const namaKeg = (d: DataLap, s: Spp) => (s.kdKeg ? `${s.kdKeg} ${d.kegMap.get(s.kdKeg) ?? ''}` : 'Pengeluaran Pembiayaan');
+
+
+// -------------------- perubahan APBDes --------------------
+function butuhPerubahan(d: DataLap) {
+  const pp = pasanganPerubahan(d.postings);
+  if (!pp) throw new Error('Belum ada posting Perubahan APBDes.');
+  return pp;
+}
+
+/** Struktur APBDes dengan kolom Semula, Menjadi, Bertambah/(Berkurang). */
+function strukturPerubahan(d: DataLap, semula: Posting, menjadi: Posting, detail: boolean): BarisLap[] {
+  const k = (r: SnapshotRincian) => keyRinci(r.kdKeg, r.kdRek, r.sumberDana);
+  const nilaiMenjadi = new Map<string, number>();
+  for (const r of menjadi.rincian) nilaiMenjadi.set(k(r), (nilaiMenjadi.get(k(r)) ?? 0) + r.nilai);
+  const ada = new Set(semula.rincian.map(k));
+  const rows = [...semula.rincian, ...menjadi.rincian.filter((r) => !ada.has(k(r))).map((r) => ({ ...r, nilai: 0 }))];
+  return strukturApbdes(d, rows, nilaiMenjadi, detail);
+}
+
+// -------------------- Perdes / Perkades --------------------
+const angka = (n: number) => `Rp${rp(n)}`;
+
+function ringkasKelompok(d: DataLap, rows: SnapshotRincian[], kel: SnapshotRincian['kelompok']) {
+  const m = new Map<string, number>();
+  for (const r of rows.filter((x) => x.kelompok === kel)) {
+    const key = kel === 'BELANJA' ? (r.kdKeg ?? '').split('.')[0] : r.kdRek.split('.').slice(0, 2).join('.');
+    m.set(key, (m.get(key) ?? 0) + r.nilai);
+  }
+  return [...m.keys()].sort(cmpKode).map((key) => ({
+    key, nama: kel === 'BELANJA' ? `Bidang ${d.kegMap.get(key) ?? key}` : d.akunMap.get(key) ?? key, nilai: m.get(key)!,
+  }));
+}
+
+/** Batang tubuh Peraturan Desa / Peraturan Kepala Desa tentang APBDes (awal atau perubahan), lalu lampiran. */
+function peraturan(d: DataLap, kode: string, jenis: 'PERDES' | 'PERKADES', perubahan: boolean): Laporan {
+  const ta = d.ctx.ta;
+  const awal = d.postings.find((x) => x.jenis === 'AWAL') ?? d.posting;
+  if (!awal) throw new Error('APBDes belum diposting.');
+  const pp = perubahan ? butuhPerubahan(d) : null;
+  const pst = pp ? pp.menjadi : awal;
+  const desa = d.desa.nama.toUpperCase();
+  // Nomor tanpa "Tahun YYYY" (judul sudah menambahkan TAHUN).
+  const no = ((jenis === 'PERDES'
+    ? (perubahan ? pst.dasarHukum : d.profil.noPerdesApbdes || pst.dasarHukum)
+    : (perubahan ? d.profil.noPerkadesPerubahan : d.profil.noPerkadesPenjabaran)) || '....').replace(/\s*tahun\s*\d{4}\s*$/i, '').trim();
+  const tgl = jenis === 'PERDES'
+    ? (perubahan ? pst.tglDasarHukum : d.profil.tglPerdesApbdes || pst.tglDasarHukum)
+    : perubahan ? d.profil.tglPerkadesPerubahan : d.profil.tglPerkadesPenjabaran;
+  const judulJenis = jenis === 'PERDES' ? `PERATURAN DESA ${desa}` : `PERATURAN KEPALA DESA ${desa}`;
+  const tentang = jenis === 'PERDES'
+    ? `${perubahan ? 'PERUBAHAN ' : ''}ANGGARAN PENDAPATAN DAN BELANJA DESA TAHUN ANGGARAN ${ta}`
+    : `PENJABARAN ${perubahan ? 'PERUBAHAN ' : ''}ANGGARAN PENDAPATAN DAN BELANJA DESA TAHUN ANGGARAN ${ta}`;
+  const wilayah = `Desa ${d.desa.nama}${d.kec ? ` Kecamatan ${d.kec.nama}` : ''}${d.pemda ? ` ${d.pemda.nama}` : ''}`;
+  const dasar = d.konfig.dasarHukumPerdes?.length ? d.konfig.dasarHukumPerdes : DASAR_HUKUM_PERDES;
+  const t = totalAnggaran(pst.rincian);
+  const ts = pp ? totalAnggaran(pp.semula.rincian) : null;
+  const P = (teks: string): Blok => ({ jenis: 'teks', teks, rata: 'tengah', tebal: true });
+  const para = (teks: string): Blok => ({ jenis: 'teks', teks });
+  const blok: Blok[] = [
+    P(judulJenis), P(`NOMOR ${no} TAHUN ${ta}`), P('TENTANG'), P(tentang),
+    P('DENGAN RAHMAT TUHAN YANG MAHA ESA'), P(`KEPALA DESA ${desa},`),
+  ];
+  const menimbang = jenis === 'PERDES'
+    ? [
+      perubahan
+        ? `bahwa terdapat perubahan pendapatan, belanja, dan/atau pembiayaan desa sehingga Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ${ta} perlu diubah`
+        : `bahwa untuk melaksanakan ketentuan Pasal 73 Undang-Undang Nomor 6 Tahun 2014 tentang Desa, Kepala Desa menyusun Anggaran Pendapatan dan Belanja Desa yang dibahas bersama Badan Permusyawaratan Desa`,
+      `bahwa berdasarkan pertimbangan sebagaimana dimaksud pada huruf a, perlu menetapkan Peraturan Desa tentang ${perubahan ? 'Perubahan ' : ''}Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ${ta}`,
+    ]
+    : [
+      `bahwa untuk melaksanakan Peraturan Desa ${d.desa.nama} tentang ${perubahan ? 'Perubahan ' : ''}Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ${ta}, perlu menjabarkan anggaran tersebut`,
+      `bahwa berdasarkan pertimbangan sebagaimana dimaksud pada huruf a, perlu menetapkan Peraturan Kepala Desa tentang Penjabaran ${perubahan ? 'Perubahan ' : ''}Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ${ta}`,
+    ];
+  blok.push({ jenis: 'kv', pasangan: [['Menimbang', menimbang.map((x, i) => `${'ab'[i]}. ${x};`).join('\n')]] });
+  const mengingat = [...dasar];
+  if (jenis === 'PERKADES') mengingat.push(`Peraturan Desa ${d.desa.nama} Nomor ${pst.dasarHukum || '....'} tentang ${perubahan ? 'Perubahan ' : ''}Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ${ta}`);
+  blok.push({ jenis: 'kv', pasangan: [['Mengingat', mengingat.map((x, i) => `${i + 1}. ${x};`).join('\n')]] });
+  if (jenis === 'PERDES') {
+    blok.push(P('Dengan Kesepakatan Bersama'), P(`BADAN PERMUSYAWARATAN DESA ${desa}`), P('dan'), P(`KEPALA DESA ${desa}`));
+  }
+  blok.push(P('MEMUTUSKAN:'));
+  blok.push({ jenis: 'kv', pasangan: [['Menetapkan', `${jenis === 'PERDES' ? 'PERATURAN DESA' : 'PERATURAN KEPALA DESA'} TENTANG ${tentang}.`]] });
+
+  const nilaiKol = pp ? [U('Semula', 90), U('Menjadi', 90), U('Bertambah/(Berkurang)', 95)] : [U('Jumlah (Rp)', 110)];
+  const sel = (uraian: string, a: number, b?: number) => (pp ? [uraian, b ?? 0, a, a - (b ?? 0)] : [uraian, a]);
+  if (jenis === 'PERDES') {
+    blok.push(P('Pasal 1'));
+    blok.push(para(`${perubahan ? 'Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ' + ta + ' diubah' : 'Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ' + ta} dengan rincian sebagai berikut:`));
+    blok.push({ jenis: 'tabel', kolom: [T('Uraian', '*'), ...nilaiKol], baris: [
+      { sel: sel('a. Pendapatan Desa', t.pendapatan, ts?.pendapatan) },
+      { sel: sel('b. Belanja Desa', t.belanja, ts?.belanja) },
+      { sel: sel('    Surplus/(Defisit)', t.pendapatan - t.belanja, ts ? ts.pendapatan - ts.belanja : undefined), tebal: true },
+      { sel: sel('c. Pembiayaan Desa: Penerimaan', t.pembiayaan1, ts?.pembiayaan1) },
+      { sel: sel('    Pembiayaan Desa: Pengeluaran', t.pembiayaan2, ts?.pembiayaan2) },
+      { sel: sel('    Pembiayaan Netto', t.pembiayaan1 - t.pembiayaan2, ts ? ts.pembiayaan1 - ts.pembiayaan2 : undefined), tebal: true },
+    ] });
+    let pasal = 2;
+    const rinci = (judul: string, kel: SnapshotRincian['kelompok']) => {
+      const now = ringkasKelompok(d, pst.rincian, kel);
+      const lama = pp ? new Map(ringkasKelompok(d, pp.semula.rincian, kel).map((x) => [x.key, x.nilai])) : null;
+      if (!now.length && !lama?.size) return;
+      blok.push(P(`Pasal ${pasal++}`));
+      blok.push(para(judul));
+      blok.push({ jenis: 'tabel', kolom: [T('Uraian', '*'), ...nilaiKol], baris: now.map((x, i) => ({ sel: sel(`${String.fromCharCode(97 + i)}. ${x.nama}`, x.nilai, lama?.get(x.key) ?? 0) })) });
+    };
+    rinci('Pendapatan Desa sebagaimana dimaksud dalam Pasal 1 huruf a terdiri atas:', 'PENDAPATAN');
+    rinci('Belanja Desa sebagaimana dimaksud dalam Pasal 1 huruf b terdiri atas:', 'BELANJA');
+    rinci('Penerimaan Pembiayaan sebagaimana dimaksud dalam Pasal 1 huruf c terdiri atas:', 'PEMBIAYAAN1');
+    rinci('Pengeluaran Pembiayaan sebagaimana dimaksud dalam Pasal 1 huruf c terdiri atas:', 'PEMBIAYAAN2');
+    blok.push(P(`Pasal ${pasal++}`));
+    blok.push(para(`Uraian lebih lanjut ${perubahan ? 'Perubahan ' : ''}Anggaran Pendapatan dan Belanja Desa sebagaimana dimaksud dalam Pasal 1 tercantum dalam Lampiran yang merupakan bagian tidak terpisahkan dari Peraturan Desa ini.`));
+    blok.push(P(`Pasal ${pasal++}`));
+    blok.push(para('Peraturan Desa ini mulai berlaku pada tanggal diundangkan. Agar setiap orang mengetahuinya, memerintahkan pengundangan Peraturan Desa ini dengan penempatannya dalam Lembaran Desa.'));
+  } else {
+    blok.push(P('Pasal 1'));
+    blok.push(para(`Penjabaran ${perubahan ? 'Perubahan ' : ''}Anggaran Pendapatan dan Belanja Desa Tahun Anggaran ${ta} ${wilayah} tercantum dalam Lampiran yang merupakan bagian tidak terpisahkan dari Peraturan Kepala Desa ini, dengan jumlah pendapatan ${angka(t.pendapatan)}, belanja ${angka(t.belanja)}, penerimaan pembiayaan ${angka(t.pembiayaan1)}, dan pengeluaran pembiayaan ${angka(t.pembiayaan2)}.`));
+    blok.push(P('Pasal 2'));
+    blok.push(para('Peraturan Kepala Desa ini mulai berlaku pada tanggal diundangkan. Agar setiap orang mengetahuinya, memerintahkan pengundangan Peraturan Kepala Desa ini dengan penempatannya dalam Berita Desa.'));
+  }
+  blok.push({ jenis: 'ttd', tempatTgl: `Ditetapkan di ${d.desa.nama} pada tanggal ${tgl ? tglPanjang(tgl) : '.......................'}`, kolom: [{ jabatan: `Kepala Desa ${d.desa.nama}`, nama: d.profil.namaKades }] });
+  blok.push({ jenis: 'ttd', tempatTgl: `Diundangkan di ${d.desa.nama} pada tanggal ${tgl ? tglPanjang(tgl) : '.......................'}`, kolom: [{ jabatan: `Sekretaris Desa ${d.desa.nama}`, nama: d.profil.namaSekdes }] });
+  blok.push({ jenis: 'teks', teks: `${jenis === 'PERDES' ? 'LEMBARAN DESA' : 'BERITA DESA'} ${desa} TAHUN ${ta} NOMOR ....`, tebal: true });
+  // Lampiran
+  blok.push({ jenis: 'halaman' });
+  blok.push({ jenis: 'teks', teks: `LAMPIRAN ${jenis === 'PERDES' ? 'PERATURAN DESA' : 'PERATURAN KEPALA DESA'} ${desa} NOMOR ${no} TAHUN ${ta}`, tebal: true, ukuran: 8 });
+  const detail = jenis === 'PERKADES';
+  blok.push(pp
+    ? { jenis: 'tabel', kolom: [T('Kode', 55), T('Uraian', '*'), U('Semula', 85), U('Menjadi', 85), U('Bertambah/(Berkurang)', 90)], baris: strukturPerubahan(d, pp.semula, pp.menjadi, detail) }
+    : { jenis: 'tabel', kolom: [T('Kode', 55), T('Uraian', '*'), U('Anggaran (Rp)', 100)], baris: strukturApbdes(d, pst.rincian, null, detail) });
+  blok.push(ttdKades(d));
+  return lap(d, kode, [`${jenis === 'PERDES' ? 'Peraturan Desa' : 'Peraturan Kepala Desa'} ${d.desa.nama}`, tentang.charAt(0) + tentang.slice(1).toLowerCase()], blok);
+}
+
+// -------------------- Laporan Kekayaan Milik Desa --------------------
+function barisNeraca(akhir: Neraca, awal: Neraca): BarisLap[] {
+  const r = (kode: string, uraian: string, a: number, b: number, opsi: Partial<BarisLap> = {}): BarisLap => ({ sel: [kode, uraian, a, b], ...opsi });
+  const lancarA = akhir.kasBank + akhir.kasTunai + akhir.panjar + akhir.piutang + akhir.persediaan;
+  const lancarB = awal.kasBank + awal.kasTunai + awal.panjar + awal.piutang + awal.persediaan;
+  return [
+    { sel: ['1', 'ASET'], tebal: true },
+    { sel: ['1.1', 'Aset Lancar'], tebal: true, indent: 1 },
+    r('1.1.1.01', 'Kas di Bank', akhir.kasBank, awal.kasBank, { indent: 2 }),
+    r('1.1.1.02', 'Kas Tunai', akhir.kasTunai, awal.kasTunai, { indent: 2 }),
+    r('1.1.3.01', 'Uang Muka/Panjar Kegiatan', akhir.panjar, awal.panjar, { indent: 2 }),
+    r('1.1.2', 'Piutang', akhir.piutang, awal.piutang, { indent: 2 }),
+    r('1.1.4', 'Persediaan', akhir.persediaan, awal.persediaan, { indent: 2 }),
+    r('', 'Jumlah Aset Lancar', lancarA, lancarB, { tebal: true, indent: 1 }),
+    r('1.2', 'Investasi Permanen (Penyertaan Modal Desa)', akhir.investasi, awal.investasi, { indent: 1 }),
+    r('1.3', 'Aset Tetap', akhir.asetTetap, awal.asetTetap, { indent: 1 }),
+    r('1.4', 'Dana Cadangan', akhir.danaCadangan, awal.danaCadangan, { indent: 1 }),
+    r('1.5', 'Aset Lainnya', akhir.asetLain, awal.asetLain, { indent: 1 }),
+    r('', 'JUMLAH ASET', akhir.totalAset, awal.totalAset, { tebal: true, latar: true }),
+    { sel: ['2', 'KEWAJIBAN'], tebal: true },
+    r('2.1.1', 'Utang Pajak (Perhitungan Pihak Ketiga)', akhir.utangPajak, awal.utangPajak, { indent: 1 }),
+    r('2.1.9', 'Utang Lainnya', akhir.utangLain, awal.utangLain, { indent: 1 }),
+    r('', 'JUMLAH KEWAJIBAN', akhir.totalKewajiban, awal.totalKewajiban, { tebal: true, latar: true }),
+    r('3', 'KEKAYAAN BERSIH', akhir.kekayaanBersih, awal.kekayaanBersih, { tebal: true }),
+    r('', 'JUMLAH KEWAJIBAN DAN KEKAYAAN BERSIH', akhir.totalKewajiban + akhir.kekayaanBersih, awal.totalKewajiban + awal.kekayaanBersih, { tebal: true, latar: true }),
+  ];
+}
+
+// -------------------- CaLK --------------------
+function calk(d: DataLap): Laporan {
+  const ta = d.ctx.ta;
+  const pst = d.posting;
+  if (!pst) throw new Error('APBDes belum diposting.');
+  const n = d.calk ?? {};
+  const real = realisasiPerKey(d.ledger);
+  const rOf = (r: SnapshotRincian) => real.get(keyRinci(r.kdKeg, r.kdRek, r.sumberDana)) ?? 0;
+  const per = (kel: SnapshotRincian['kelompok']) => {
+    const rows = pst.rincian.filter((r) => r.kelompok === kel);
+    return { a: sum(rows, (r) => r.nilai), r: sum(rows, rOf) };
+  };
+  const p = per('PENDAPATAN'), b = per('BELANJA'), p1 = per('PEMBIAYAAN1'), p2 = per('PEMBIAYAAN2');
+  const kal = (nama: string, x: { a: number; r: number }) => `Realisasi ${nama} sebesar ${angka(x.r)} atau ${pct(x.r, x.a)} dari anggaran ${angka(x.a)}.`;
+  const akhir = hitungNeraca(d.ledger, d.saldoAwal);
+  const awal = neracaAwal(d.saldoAwal);
+  const sk = surplusKekayaan(d.ledger);
+  const H = (teks: string): Blok => ({ jenis: 'teks', teks, tebal: true });
+  const para = (teks: string): Blok => ({ jenis: 'teks', teks });
+  const bidang = new Map<string, { a: number; r: number }>();
+  for (const r of pst.rincian.filter((x) => x.kelompok === 'BELANJA')) {
+    const k = (r.kdKeg ?? '').split('.')[0];
+    const x = bidang.get(k) ?? { a: 0, r: 0 };
+    x.a += r.nilai; x.r += rOf(r); bidang.set(k, x);
+  }
+  const sds = [...new Set(pst.rincian.map((r) => r.sumberDana))].sort();
+  const blok: Blok[] = [
+    H('BAB I PENDAHULUAN'),
+    para(n.pendahuluan?.trim() || `Catatan atas Laporan Keuangan ini menjelaskan Laporan Realisasi Pelaksanaan APBDes dan Laporan Kekayaan Milik Desa ${d.desa.nama} Tahun Anggaran ${ta}, disusun berdasarkan Peraturan Menteri Dalam Negeri Nomor 20 Tahun 2018 tentang Pengelolaan Keuangan Desa. APBDes ditetapkan dengan Peraturan Desa Nomor ${d.profil.noPerdesApbdes || pst.dasarHukum}.`),
+    H('BAB II KEBIJAKAN KEUANGAN DESA'),
+    para(n.ekonomi?.trim() || `Kebijakan keuangan desa Tahun ${ta} berpedoman pada RKP Desa Tahun ${ta}. Posting anggaran terakhir: ${pst.jenis.toLowerCase()} nomor ${pst.no} (${pst.dasarHukum}).`),
+    H('BAB III IKHTISAR PENCAPAIAN KINERJA KEUANGAN'),
+    { jenis: 'tabel', kolom: [T('Uraian', '*'), U('Anggaran', 95), U('Realisasi', 95), T('%', 50, 'kanan')], baris: [
+      { sel: ['Pendapatan', p.a, p.r, pct(p.r, p.a)] },
+      { sel: ['Belanja', b.a, b.r, pct(b.r, b.a)] },
+      { sel: ['Surplus/(Defisit)', p.a - b.a, p.r - b.r, ''], tebal: true },
+      { sel: ['Penerimaan Pembiayaan', p1.a, p1.r, pct(p1.r, p1.a)] },
+      { sel: ['Pengeluaran Pembiayaan', p2.a, p2.r, pct(p2.r, p2.a)] },
+      { sel: ['SiLPA Tahun Berjalan', p.a - b.a + p1.a - p2.a, p.r - b.r + p1.r - p2.r, ''], tebal: true, latar: true },
+    ] },
+    para(`${kal('pendapatan', p)} ${kal('belanja', b)}`),
+    { jenis: 'tabel', judul: 'Realisasi Belanja per Bidang', kolom: [T('Bidang', '*'), U('Anggaran', 95), U('Realisasi', 95), T('%', 50, 'kanan')],
+      baris: [...bidang.keys()].sort(cmpKode).map((k) => ({ sel: [`${k}. ${d.kegMap.get(k) ?? ''}`, bidang.get(k)!.a, bidang.get(k)!.r, pct(bidang.get(k)!.r, bidang.get(k)!.a)] })) },
+    { jenis: 'tabel', judul: 'Realisasi Pendapatan dan Belanja per Sumber Dana', kolom: [T('Sumber Dana', '*'), U('Pendapatan', 90), U('Belanja', 90), T('% Serapan', 60, 'kanan')],
+      baris: sds.map((sd) => {
+        const rs = pst.rincian.filter((r) => r.sumberDana === sd);
+        const pen = sum(rs.filter((r) => r.kelompok === 'PENDAPATAN' || r.kelompok === 'PEMBIAYAAN1'), rOf);
+        const bel = rs.filter((r) => r.kelompok === 'BELANJA' || r.kelompok === 'PEMBIAYAAN2');
+        return { sel: [sd, pen, sum(bel, rOf), pct(sum(bel, rOf), sum(bel, (r) => r.nilai))] };
+      }) },
+    H('BAB IV KEBIJAKAN AKUNTANSI'),
+    para(n.kebijakan?.trim() || 'Pencatatan menggunakan basis kas untuk pendapatan, belanja, dan pembiayaan. Belanja modal dicatat sebagai penambah aset tetap pada Laporan Kekayaan Milik Desa sebesar nilai realisasi. Pajak yang dipungut dan belum disetor dicatat sebagai utang pajak. Panjar yang belum dipertanggungjawabkan dicatat sebagai uang muka.'),
+    H('BAB V PENJELASAN POS-POS LAPORAN KEUANGAN'),
+    para(`Saldo kas per 31 Desember ${ta} sebesar ${angka(akhir.kasBank + akhir.kasTunai)}, terdiri atas kas di bank ${angka(akhir.kasBank)} dan kas tunai ${angka(akhir.kasTunai)}. Utang pajak yang belum disetor ${angka(akhir.utangPajak)}; panjar yang belum dipertanggungjawabkan ${angka(akhir.panjar)}.`),
+    para(`Kekayaan bersih desa berubah dari ${angka(awal.kekayaanBersih)} menjadi ${angka(akhir.kekayaanBersih)}, terutama karena realisasi pendapatan ${angka(sk.pendapatan)}, belanja ${angka(sk.belanja)} (di antaranya belanja modal ${angka(sk.belanjaModal)} yang menambah aset tetap).`),
+    { jenis: 'tabel', judul: 'Ringkasan Laporan Kekayaan Milik Desa', kolom: [T('Kode', 50), T('Uraian', '*'), U(`31 Des ${ta}`, 90), U(`1 Jan ${ta}`, 90)], baris: barisNeraca(akhir, awal) },
+  ];
+  if (n.penjelasan?.trim()) blok.push(para(n.penjelasan.trim()));
+  blok.push(H('BAB VI PENUTUP'));
+  blok.push(para(n.penutup?.trim() || `Demikian Catatan atas Laporan Keuangan ${d.desa.nama} Tahun Anggaran ${ta} ini disusun sebagai bagian dari laporan pertanggungjawaban realisasi pelaksanaan APBDes.`));
+  blok.push(ttdKades(d));
+  return lap(d, 'calk', ['CATATAN ATAS LAPORAN KEUANGAN', `Tahun Anggaran ${ta}`], blok);
+}
 
 // ==================== GENERATOR ====================
 export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan {
@@ -447,6 +681,30 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
         ttdKades(d),
       ]);
     }
+    case 'perdesApbdes': return peraturan(d, kode, 'PERDES', false);
+    case 'perkadesPenjabaran': return peraturan(d, kode, 'PERKADES', false);
+    case 'perdesPerubahan': return peraturan(d, kode, 'PERDES', true);
+    case 'perkadesPerubahan': return peraturan(d, kode, 'PERKADES', true);
+    case 'apbdesPerubahan':
+    case 'penjabaranPerubahan': {
+      const pp = butuhPerubahan(d);
+      const judul = kode === 'apbdesPerubahan' ? 'PERUBAHAN ANGGARAN PENDAPATAN DAN BELANJA DESA' : 'PENJABARAN PERUBAHAN ANGGARAN PENDAPATAN DAN BELANJA DESA';
+      return lap(d, kode, [judul, `Tahun Anggaran ${ta}`], [
+        { jenis: 'teks', teks: `Semula: posting ${pp.semula.jenis.toLowerCase()} no. ${pp.semula.no} (${pp.semula.dasarHukum}) — Menjadi: posting perubahan no. ${pp.menjadi.no} (${pp.menjadi.dasarHukum})`, miring: true, rata: 'tengah', ukuran: 8 },
+        { jenis: 'tabel', kolom: [T('Kode', 55), T('Uraian', '*'), U('Semula', 85), U('Menjadi', 85), U('Bertambah/(Berkurang)', 90)], baris: strukturPerubahan(d, pp.semula, pp.menjadi, kode === 'penjabaranPerubahan') },
+        ttdKades(d),
+      ], { orientasi: kode === 'penjabaranPerubahan' ? 'landscape' : 'portrait' });
+    }
+    case 'neraca': {
+      const akhir = hitungNeraca(d.ledger, d.saldoAwal, bulan);
+      const awal = neracaAwal(d.saldoAwal);
+      return lap(d, kode, ['LAPORAN KEKAYAAN MILIK DESA', `Per ${tglPanjang(akhirBulan(ta, bulan))}`], [
+        { jenis: 'tabel', kolom: [T('Kode', 55), T('Uraian', '*'), U(`${tglID(akhirBulan(ta, bulan))}`, 100), U(`01/01/${ta}`, 100)], baris: barisNeraca(akhir, awal) },
+        { jenis: 'teks', teks: 'Basis kas. Aset tetap = saldo awal + realisasi belanja modal; investasi dan dana cadangan dari realisasi pembiayaan.', miring: true, ukuran: 8 },
+        ttdKades(d),
+      ]);
+    }
+    case 'calk': return calk(d);
     default:
       throw new Error(`Laporan ${kode} belum tersedia.`);
   }

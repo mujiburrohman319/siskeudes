@@ -265,3 +265,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Baris tabel yang bermasalah (mis. Cek RAB vs RAK) */
+.sk-baris-salah > td { background: #fff1f0 !important; }

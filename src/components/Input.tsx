@@ -22,11 +22,12 @@ export function MoneyInput(props: { value?: number; onChange?: (v: number) => vo
 }
 
 /** DatePicker yang memakai string ISO YYYY-MM-DD. */
-export function DateInput(props: { value?: string; onChange?: (v: string) => void; disabled?: boolean; picker?: 'date' | 'month' }) {
+export function DateInput(props: { value?: string; onChange?: (v: string) => void; disabled?: boolean; picker?: 'date' | 'month'; placeholder?: string }) {
   return (
     <DatePicker
       style={{ width: '100%' }}
       format="DD/MM/YYYY"
+      placeholder={props.placeholder}
       value={props.value ? dayjs(props.value) : null}
       disabled={props.disabled}
       onChange={(d) => props.onChange?.(d ? d.format('YYYY-MM-DD') : '')}

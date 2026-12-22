@@ -1,7 +1,7 @@
 // Penyusun laporan: dari data mentah menjadi model Laporan.
 import { BULAN, hariIni, padNo, rp, sum, terbilang, tglID, tglPanjang } from '../format';
 import {
-  cmpKode, hitungNeraca, jurnalDariLedger, realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, keyRinci, neracaAwal, pasanganPerubahan, realisasiPerKey, surplusKekayaan, totalAnggaran,
+  cekRabRak, cmpKode, hitungNeraca, jurnalDariLedger, nomorUrutSpp, postingPada, sppSebelum, realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, keyRinci, neracaAwal, pasanganPerubahan, realisasiPerKey, surplusKekayaan, totalAnggaran,
 } from '../keuangan';
 import { DASAR_HUKUM_PERDES, PAJAK_LABEL, REF_SUMBER_DANA } from '../referensi';
 import type { BuktiPengeluaran, JenisKas, JurnalBaris, Ledger, Neraca, Posting, SnapshotRincian, Spp } from '../types';
@@ -24,6 +24,8 @@ export const DAFTAR_LAPORAN: DefLaporan[] = [
   { kode: 'perkadesPerubahan', nama: 'Peraturan Kepala Desa tentang Penjabaran Perubahan APBDes', grup: 'Penganggaran' },
   { kode: 'rab', nama: 'Rencana Anggaran Biaya (RAB) per Kegiatan', grup: 'Penganggaran', param: ['kegiatan'] },
   { kode: 'rak', nama: 'Rencana Anggaran Kas Desa (per Triwulan)', grup: 'Penganggaran' },
+  { kode: 'rakPerubahan', nama: 'Rencana Anggaran Kas Perubahan (Kumulatif)', grup: 'Penganggaran' },
+  { kode: 'cekRabRak', nama: 'Cek RAB vs RAK', grup: 'Penganggaran' },
   { kode: 'dpa', nama: 'Dokumen Pelaksanaan Anggaran (DPA)', grup: 'Penganggaran', param: ['kegiatan'] },
   { kode: 'spp1', nama: 'SPP 1 – Surat Permintaan Pembayaran', grup: 'Penatausahaan', param: ['spp'] },
   { kode: 'spp2', nama: 'SPP 2 – Pernyataan Tanggung Jawab Belanja', grup: 'Penatausahaan', param: ['spp'] },
@@ -56,6 +58,8 @@ export interface ParamLap {
   semester?: 1 | 2;
   kdKeg?: string;
   sppId?: string;
+  /** Kuitansi beberapa SPP sekaligus (2.0.9.1, F-20). */
+  sppIds?: string[];
   akun?: string;
 }
 
@@ -207,6 +211,54 @@ function sppDok(d: DataLap, id?: string): Spp {
 }
 const sppDraft = (s: Spp) => !['DICAIRKAN', 'SELESAI'].includes(s.status);
 const namaKeg = (d: DataLap, s: Spp) => (s.kdKeg ? `${s.kdKeg} ${d.kegMap.get(s.kdKeg) ?? ''}` : 'Pengeluaran Pembiayaan');
+
+/** Pelaksana kegiatan tersimpan sebagai "Jabatan - Nama" (dari data perangkat). */
+export function pelaksanaKeg(d: DataLap, kdKeg?: string): { jabatan?: string; nama?: string; ttd: string } {
+  const p = d.kegiatan.find((x) => x.kdKeg === kdKeg)?.pelaksana ?? '';
+  const i = p.indexOf(' - ');
+  // Tanpa pemisah: data lama/contoh berisi jabatan saja ("Kaur Umum"), hasil impor desktop berisi nama.
+  const bareJabatan = i < 0 && /^(kaur|kasi|kepala|sekretaris|sekdes|kadus|kepala dusun|staf|bendahara)\b/i.test(p.trim());
+  const jabatan = i >= 0 ? p.slice(0, i).trim() : bareJabatan ? p.trim() : undefined;
+  const nama = i >= 0 ? p.slice(i + 3).trim() : !bareJabatan ? p.trim() || undefined : undefined;
+  return { jabatan, nama, ttd: jabatan ? `Pelaksana Kegiatan (${jabatan})` : 'Pelaksana Kegiatan' };
+}
+
+/** "Perdes No. 1 Tahun 2026" / "Nomor 1 Tahun 2026" → "1 Tahun 2026". */
+export const nomorPeraturan = (s?: string) => (s ?? '').replace(/^\s*(peraturan\s+(kepala\s+)?desa|perdes|perkades)\s*/i, '').replace(/^(nomor|no\.?)\s*/i, '').trim();
+
+/**
+ * Dasar hukum SPP: Perdes dan Perkades dari posting APBDes yang berlaku pada tanggal SPP (2.0.9.1 memperbaiki
+ * pengambilan nomor Perdes/Perkades di SPP-1). Perubahan → Perdes Perubahan; Pergeseran → Perkades pergeseran.
+ */
+export function dasarHukumSpp(d: DataLap, tgl: string) {
+  const urut = [...d.postings].sort((a, b) => a.no - b.no);
+  const pst = postingPada(d.postings, tgl) ?? urut.at(-1) ?? null;
+  const sebelum = pst ? urut.filter((x) => x.no <= pst.no) : [];
+  const perubahan = [...sebelum].reverse().find((x) => x.jenis === 'PERUBAHAN');
+  const awal = sebelum.find((x) => x.jenis === 'AWAL');
+  const perdes = perubahan
+    ? { no: nomorPeraturan(perubahan.dasarHukum), tgl: perubahan.tglDasarHukum, perubahan: true }
+    : { no: nomorPeraturan(d.profil.noPerdesApbdes || awal?.dasarHukum), tgl: d.profil.tglPerdesApbdes || awal?.tglDasarHukum, perubahan: false };
+  const perkades = pst?.jenis === 'PERGESERAN'
+    ? { no: nomorPeraturan(pst.dasarHukum), tgl: pst.tglDasarHukum, perubahan: true }
+    : perubahan
+      ? { no: nomorPeraturan(d.profil.noPerkadesPerubahan), tgl: d.profil.tglPerkadesPerubahan, perubahan: true }
+      : { no: nomorPeraturan(d.profil.noPerkadesPenjabaran), tgl: d.profil.tglPerkadesPenjabaran, perubahan: false };
+  const ta = d.ctx.ta;
+  const teks = `Peraturan Desa Nomor ${perdes.no || '....'} tanggal ${tglPanjang(perdes.tgl) || '....'} tentang ${perdes.perubahan ? 'Perubahan ' : ''}APBDes Tahun Anggaran ${ta}`
+    + ` dan Peraturan Kepala Desa Nomor ${perkades.no || '....'} tanggal ${tglPanjang(perkades.tgl) || '....'} tentang Penjabaran ${perkades.perubahan ? 'Perubahan ' : ''}APBDes Tahun Anggaran ${ta}`;
+  return { posting: pst, perdes, perkades, teks };
+}
+
+/** Akumulasi SPP per rekening untuk SPP-1/SPP-2. */
+function akumulasiSpp(d: DataLap, s: Spp, snap: SnapshotRincian[]) {
+  const lalu = sppSebelum(d.spp, s);
+  return s.rincian.map((r) => {
+    const ang = snap.find((x) => (x.kdKeg ?? '') === (s.kdKeg ?? '') && x.kdRek === r.kdRek && x.sumberDana === r.sumberDana)?.nilai ?? 0;
+    const sdLalu = sum(lalu.flatMap((x) => x.rincian).filter((x) => x.kdRek === r.kdRek && x.sumberDana === r.sumberDana), (x) => x.nilai);
+    return { kdRek: r.kdRek, sumberDana: r.sumberDana, anggaran: ang, lalu: sdLalu, ini: r.nilai, sdIni: sdLalu + r.nilai, sisa: ang - sdLalu - r.nilai };
+  });
+}
 
 
 // -------------------- perubahan APBDes --------------------
@@ -495,7 +547,7 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
             baris: [...rs.map((r) => ({ sel: [r.kdRek, d.akunMap.get(r.kdRek) ?? '', r.sumberDana, r.nilai, tw(r, 0), tw(r, 1), tw(r, 2), tw(r, 3)] })),
               { sel: ['', 'JUMLAH', '', sum(rs, (r) => r.nilai), ...[0, 1, 2, 3].map((q) => sum(rs, (r) => tw(r, q)))], tebal: true, latar: true }] });
         }
-        blok.push({ jenis: 'ttd', tempatTgl: `${d.desa.nama}, ....................... ${ta}`, kolom: [{ atas: 'Disetujui,', jabatan: 'Kepala Desa', nama: d.profil.namaKades }, { atas: 'Diverifikasi,', jabatan: 'Sekretaris Desa', nama: d.profil.namaSekdes }, { jabatan: 'Pelaksana Kegiatan', nama: k.pelaksana?.split(' - ')[1] }] });
+        blok.push({ jenis: 'ttd', tempatTgl: `${d.desa.nama}, ....................... ${ta}`, kolom: [{ atas: 'Disetujui,', jabatan: 'Kepala Desa', nama: d.profil.namaKades }, { atas: 'Diverifikasi,', jabatan: 'Sekretaris Desa', nama: d.profil.namaSekdes }, { jabatan: pelaksanaKeg(d, k.kdKeg).ttd, nama: pelaksanaKeg(d, k.kdKeg).nama }] });
       });
       if (!kegs.length) blok.push({ jenis: 'teks', teks: 'Tidak ada kegiatan.' });
       return lap(d, kode, [kode === 'rab' ? 'RENCANA ANGGARAN BIAYA' : 'DOKUMEN PELAKSANAAN ANGGARAN', `Tahun Anggaran ${ta}`], blok, { orientasi: kode === 'dpa' ? 'landscape' : 'portrait', draft: kode === 'rab' && !posting });
@@ -510,31 +562,70 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
         ttdKades(d, [{ jabatan: 'Kaur Keuangan', nama: d.profil.namaKaurKeu }]),
       ], { orientasi: 'landscape', draft: !posting });
     }
+    case 'rakPerubahan': {
+      // 2.0.9.1: RAK semula vs menjadi per bulan, dengan kolom dan baris jumlah kumulatif sejak Januari.
+      const pp = pasanganPerubahan(d.postings);
+      const KEL: [string, string][] = [['PENDAPATAN', 'Pendapatan'], ['BELANJA', 'Belanja'], ['PEMBIAYAAN1', 'Penerimaan Pembiayaan'], ['PEMBIAYAAN2', 'Pengeluaran Pembiayaan']];
+      const pilih = (rs: SnapshotRincian[], kel: string) => rs.filter((x) => x.kelompok === kel && (!p.kdKeg || x.kdKeg === p.kdKeg));
+      const perBulan = (rs: SnapshotRincian[]) => Array.from({ length: 12 }, (_, i) => sum(rs, (x) => x.rak?.[i] ?? 0));
+      const blok: Blok[] = [{ jenis: 'kv', pasangan: [
+        ['Semula', pp ? `Posting ${pp.semula.no} (${pp.semula.jenis}) ${tglPanjang(pp.semula.tgl)}` : '-'],
+        ['Menjadi', pp ? `Posting ${pp.menjadi.no} (Perubahan) ${tglPanjang(pp.menjadi.tgl)}${pp.menjadi.dasarHukum ? ` — ${pp.menjadi.dasarHukum}` : ''}` : '-'],
+        ...(p.kdKeg ? [['Kegiatan', `${p.kdKeg} ${d.kegMap.get(p.kdKeg) ?? ''}`] as [string, string]] : []),
+      ] }];
+      if (!pp) blok.push({ jenis: 'teks', teks: 'Belum ada posting APBDes Perubahan. Laporan ini tersedia setelah APBDes Perubahan diposting.', miring: true });
+      else for (const [kel, label] of KEL) {
+        const a = perBulan(pilih(pp.semula.rincian, kel));
+        const b = perBulan(pilih(pp.menjadi.rincian, kel));
+        if (!a.some(Boolean) && !b.some(Boolean)) continue;
+        let ka = 0;
+        let kb = 0;
+        const baris: BarisLap[] = BULAN.map((nm, i) => { ka += a[i]; kb += b[i]; return { sel: [nm, a[i], b[i], b[i] - a[i], ka, kb, kb - ka] }; });
+        baris.push({ sel: ['Jumlah kumulatif s.d. Desember', null, null, null, ka, kb, kb - ka], tebal: true, latar: true });
+        blok.push({ jenis: 'tabel', judul: label, kolom: [T('Bulan', '*'), U('Semula', 75), U('Menjadi', 75), U('Bertambah/(Berkurang)', 80), U('Kumulatif Semula', 80), U('Kumulatif Menjadi', 80), U('Selisih Kumulatif', 80)], baris });
+      }
+      blok.push(ttdKades(d, [{ jabatan: 'Kaur Keuangan', nama: d.profil.namaKaurKeu }]));
+      return lap(d, kode, ['RENCANA ANGGARAN KAS DESA PERUBAHAN', `Tahun Anggaran ${ta}`], blok, { orientasi: 'landscape', draft: !pp });
+    }
+    case 'cekRabRak': {
+      // Selalu dari rancangan (rincian kerja), karena dipakai sebelum posting.
+      const c = cekRabRak(d.rincian);
+      const LBL: Record<string, string> = { PENDAPATAN: 'Pendapatan', BELANJA: 'Belanja', PEMBIAYAAN1: 'Penerimaan Pembiayaan', PEMBIAYAAN2: 'Pengeluaran Pembiayaan' };
+      return lap(d, kode, ['CEK RENCANA ANGGARAN BIAYA (RAB) DAN RENCANA ANGGARAN KAS (RAK)', `Tahun Anggaran ${ta}`], [
+        { jenis: 'kv', pasangan: [['Status', c.klop ? 'Klop — siap diposting' : `${c.total.jmlSelisih} dari ${c.total.jmlRincian} rincian belum klop`], ['Total RAB', rp(c.total.rab)], ['Total RAK', rp(c.total.rak)], ['Selisih', rp(c.total.selisih)]] },
+        { jenis: 'tabel', kolom: [T('Kegiatan / Kelompok', '*'), U('RAB', 80), U('RAK', 80), U('Selisih', 80), T('Rincian selisih', 60, 'tengah')],
+          baris: c.grup.map((g) => ({ sel: [g.kdKeg ? `${g.kdKeg} ${d.kegMap.get(g.kdKeg) ?? ''}` : LBL[g.kelompok], g.rab, g.rak, g.selisih, g.jmlSelisih || '-'] })) },
+        ...(c.klop ? [] : [{ jenis: 'tabel' as const, kolom: [T('Kegiatan', 45), T('Kode Rek', 55), T('Uraian', '*'), T('SD', 30), U('RAB', 75), U('RAK', 75), U('Selisih', 75)],
+          baris: c.baris.filter((b) => b.selisih).map((b) => ({ sel: [b.kdKeg ?? '', b.kdRek, d.akunMap.get(b.kdRek) ?? '', b.sumberDana, b.rab, b.rak, b.selisih] })) }]),
+      ], { orientasi: 'landscape', draft: !c.klop });
+    }
     case 'spp1': {
       const s = sppDok(d, p.sppId);
       const total = sum(s.rincian, (r) => r.nilai);
       const k = d.kegiatan.find((x) => x.kdKeg === s.kdKeg);
+      const pel = pelaksanaKeg(d, s.kdKeg);
+      const dasar = dasarHukumSpp(d, s.tgl);
+      const ak = dasar.posting ? akumulasiSpp(d, s, dasar.posting.rincian) : [];
+      const jml = (f: 'anggaran' | 'lalu' | 'ini' | 'sisa') => sum(ak, (x) => x[f]);
       return lap(d, kode, ['SURAT PERMINTAAN PEMBAYARAN (SPP)', `Nomor: ${s.noSpp}`], [
         { jenis: 'teks', teks: `Kepada Yth. Kepala Desa ${d.desa.nama} di tempat.` },
-        { jenis: 'teks', teks: `Dengan memperhatikan Peraturan Desa ${d.profil.noPerdesApbdes ?? '....'} tanggal ${tglPanjang(d.profil.tglPerdesApbdes) || '....'} tentang APBDes Tahun Anggaran ${ta}, bersama ini kami mengajukan permintaan pembayaran sebagai berikut:` },
+        { jenis: 'teks', teks: `Dengan memperhatikan ${dasar.teks}, bersama ini kami mengajukan permintaan pembayaran sebagai berikut:` },
         { jenis: 'kv', pasangan: [['Jenis SPP', s.jenis], ['Bidang', s.kdKeg ? `${s.kdKeg.split('.')[0]} ${d.kegMap.get(s.kdKeg.split('.')[0]) ?? ''}` : '-'], ['Kegiatan', namaKeg(d, s)], ['Waktu pelaksanaan', k?.waktu ?? '-'], ['Keperluan', s.uraian], ['Jumlah pembayaran', `Rp ${total.toLocaleString('id-ID')}`], ['Terbilang', terbilang(total)], ['Dibayar dari', s.kas === 'BANK' ? 'Rekening kas desa' : 'Kas tunai']] },
-        { jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.tgl)}`, kolom: [{ atas: 'Telah diverifikasi,', jabatan: 'Sekretaris Desa', nama: d.profil.namaSekdes }, { atas: 'Setuju untuk dibayar,', jabatan: 'Kepala Desa', nama: d.profil.namaKades }, { jabatan: 'Pelaksana Kegiatan', nama: k?.pelaksana?.split(' - ')[1] }] },
+        ...(ak.length ? [{ jenis: 'kv' as const, pasangan: [['Pagu anggaran (rekening SPP ini)', `Rp ${jml('anggaran').toLocaleString('id-ID')}`], ['Akumulasi SPP s.d. sebelumnya', `Rp ${jml('lalu').toLocaleString('id-ID')}`], ['SPP ini', `Rp ${jml('ini').toLocaleString('id-ID')}`], ['Sisa dana', `Rp ${jml('sisa').toLocaleString('id-ID')}`]] as [string, string][] }] : []),
+        { jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.tgl)}`, kolom: [{ atas: 'Telah diverifikasi,', jabatan: 'Sekretaris Desa', nama: d.profil.namaSekdes }, { atas: 'Setuju untuk dibayar,', jabatan: 'Kepala Desa', nama: d.profil.namaKades }, { jabatan: pel.ttd, nama: pel.nama }] },
       ], { draft: sppDraft(s), namaFile: `SPP1_${s.noSpp.replace(/\//g, '-')}` });
     }
     case 'spp2': {
       const s = sppDok(d, p.sppId);
       const snap = butuhPosting().rincian;
-      const sebelum = d.spp.filter((x) => x.id !== s.id && x.status !== 'DITOLAK' && x.kdKeg === s.kdKeg && (x.tgl < s.tgl || (x.tgl === s.tgl && x.noSpp < s.noSpp)));
-      const baris: BarisLap[] = s.rincian.map((r) => {
-        const ang = snap.find((x) => x.kdKeg === s.kdKeg && x.kdRek === r.kdRek && x.sumberDana === r.sumberDana)?.nilai ?? 0;
-        const lalu = sum(sebelum.flatMap((x) => x.rincian).filter((x) => x.kdRek === r.kdRek && x.sumberDana === r.sumberDana), (x) => x.nilai);
-        return { sel: [r.kdRek, `${d.akunMap.get(r.kdRek) ?? ''} (${r.sumberDana})`, ang, lalu, r.nilai, lalu + r.nilai, ang - lalu - r.nilai] };
-      });
+      const pel = pelaksanaKeg(d, s.kdKeg);
+      const baris: BarisLap[] = akumulasiSpp(d, s, postingPada(d.postings, s.tgl)?.rincian ?? snap).map((a) =>
+        ({ sel: [a.kdRek, `${d.akunMap.get(a.kdRek) ?? ''} (${a.sumberDana})`, a.anggaran, a.lalu, a.ini, a.sdIni, a.sisa] }));
       return lap(d, kode, ['PERNYATAAN TANGGUNG JAWAB BELANJA', `SPP Nomor ${s.noSpp}`], [
-        { jenis: 'kv', pasangan: [['Kegiatan', namaKeg(d, s)], ['Jenis SPP', s.jenis], ['Tanggal', tglPanjang(s.tgl)]] },
+        { jenis: 'kv', pasangan: [['Kegiatan', namaKeg(d, s)], ['Pelaksana Kegiatan', [pel.nama, pel.jabatan].filter(Boolean).join(' — ') || '-'], ['Jenis SPP', s.jenis], ['Tanggal', tglPanjang(s.tgl)]] },
         { jenis: 'tabel', kolom: [T('Kode', 50), T('Uraian', '*'), U('Anggaran', 75), U('SPP lalu', 70), U('SPP ini', 70), U('Jumlah s.d. ini', 75), U('Sisa Dana', 70)], baris: [...baris, { sel: ['', 'JUMLAH', sum(baris, (b) => Number(b.sel[2])), sum(baris, (b) => Number(b.sel[3])), sum(baris, (b) => Number(b.sel[4])), sum(baris, (b) => Number(b.sel[5])), sum(baris, (b) => Number(b.sel[6]))], tebal: true, latar: true }] },
         { jenis: 'teks', teks: 'Bertanggung jawab penuh atas kebenaran pengeluaran di atas dan sanggup mengembalikan apabila terdapat kelebihan pembayaran.', ukuran: 8, miring: true },
-        { jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.tgl)}`, kolom: [{ jabatan: 'Pelaksana Kegiatan', nama: d.kegiatan.find((x) => x.kdKeg === s.kdKeg)?.pelaksana?.split(' - ')[1] }] },
+        { jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.tgl)}`, kolom: [{ jabatan: pel.ttd, nama: pel.nama }] },
       ], { orientasi: 'landscape', draft: sppDraft(s), namaFile: `SPP2_${s.noSpp.replace(/\//g, '-')}` });
     }
     case 'sptb': {
@@ -546,7 +637,7 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
           baris: [...bukti.map((b, i) => ({ sel: [i + 1, b.noBukti, tglID(b.tgl), b.penerima, b.uraian, b.kdRek, b.nilai, sum(b.pajak ?? [], (x) => x.nilai)] })),
             { sel: ['', '', '', '', 'JUMLAH', '', sum(bukti, (b) => b.nilai), sum(bukti, (b) => sum(b.pajak ?? [], (x) => x.nilai))], tebal: true, latar: true }] },
         { jenis: 'teks', teks: 'Bukti-bukti pengeluaran di atas disimpan oleh Kaur Keuangan untuk keperluan pemeriksaan.', ukuran: 8, miring: true },
-        { jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.spj?.tgl ?? s.tgl)}`, kolom: [{ jabatan: 'Pelaksana Kegiatan' }] },
+        { jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.spj?.tgl ?? s.tgl)}`, kolom: [{ jabatan: pelaksanaKeg(d, s.kdKeg).ttd, nama: pelaksanaKeg(d, s.kdKeg).nama }] },
       ], { orientasi: 'landscape', draft: sppDraft(s), namaFile: `SPTB_${s.noSpp.replace(/\//g, '-')}` });
     }
     case 'daftarNominatif': {
@@ -566,21 +657,28 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
           ] });
       }
       blok.push({ jenis: 'kv', pasangan: [['Jumlah bruto', `Rp ${sum(bukti, (b) => b.nilai).toLocaleString('id-ID')} (${terbilang(sum(bukti, (b) => b.nilai))})`]] });
-      blok.push({ jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.tgl)}`, kolom: [{ atas: 'Mengetahui,', jabatan: 'Kepala Desa', nama: d.profil.namaKades }, { jabatan: 'Kaur Keuangan', nama: d.profil.namaKaurKeu }, { jabatan: 'Pelaksana Kegiatan' }] });
+      blok.push({ jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(s.tgl)}`, kolom: [{ atas: 'Mengetahui,', jabatan: 'Kepala Desa', nama: d.profil.namaKades }, { jabatan: 'Kaur Keuangan', nama: d.profil.namaKaurKeu }, { jabatan: pelaksanaKeg(d, s.kdKeg).ttd, nama: pelaksanaKeg(d, s.kdKeg).nama }] });
       return lap(d, kode, ['DAFTAR NOMINATIF PENERIMA PEMBAYARAN', `SPP Nomor ${s.noSpp}`], blok, { orientasi: 'landscape', draft: sppDraft(s), namaFile: `DN_${s.noSpp.replace(/\//g, '-')}` });
     }
     case 'kuitansi': {
-      const s = sppDok(d, p.sppId);
-      const bukti = s.jenis === 'PANJAR' ? s.spj?.bukti ?? [] : s.bukti;
+      const daftar = p.sppIds?.length ? p.sppIds.map((id) => sppDok(d, id)).sort((a, b) => a.tgl.localeCompare(b.tgl) || nomorUrutSpp(a.noSpp) - nomorUrutSpp(b.noSpp)) : [sppDok(d, p.sppId)];
       const blok: Blok[] = [];
+      daftar.forEach((s, si) => {
+      const bukti = s.jenis === 'PANJAR' ? s.spj?.bukti ?? [] : s.bukti;
+      if (si) blok.push({ jenis: 'halaman' });
       bukti.forEach((b, i) => {
         if (i) blok.push({ jenis: 'garis' });
         blok.push({ jenis: 'teks', teks: `KUITANSI  No. ${b.noBukti || '-'}`, tebal: true, rata: 'tengah', ukuran: 12 });
         blok.push({ jenis: 'kv', pasangan: [['Sudah terima dari', `Kaur Keuangan Desa ${d.desa.nama}`], ['Uang sebanyak', terbilang(b.nilai)], ['Untuk pembayaran', b.uraian], ['Kegiatan', namaKeg(d, s)], ['Kode rekening', `${b.kdRek} ${d.akunMap.get(b.kdRek) ?? ''}`], ['Jumlah', `Rp ${b.nilai.toLocaleString('id-ID')}`], ['Potongan pajak', (b.pajak ?? []).map((x) => `${PAJAK_LABEL[x.jenis]} Rp ${x.nilai.toLocaleString('id-ID')}`).join('; ') || '-']] });
-        blok.push({ jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(b.tgl)}`, kolom: [{ atas: 'Lunas dibayar,', jabatan: 'Kaur Keuangan', nama: d.profil.namaKaurKeu }, { atas: 'Setuju dibayar,', jabatan: 'Pelaksana Kegiatan' }, { atas: 'Yang menerima,', jabatan: b.npwp ? `NPWP ${b.npwp}` : 'Penerima', nama: b.penerima }] });
+        blok.push({ jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(b.tgl)}`, kolom: [{ atas: 'Lunas dibayar,', jabatan: 'Kaur Keuangan', nama: d.profil.namaKaurKeu }, { atas: 'Setuju dibayar,', jabatan: pelaksanaKeg(d, s.kdKeg).ttd, nama: pelaksanaKeg(d, s.kdKeg).nama }, { atas: 'Yang menerima,', jabatan: b.npwp ? `NPWP ${b.npwp}` : 'Penerima', nama: b.penerima }] });
       });
-      if (!bukti.length) blok.push({ jenis: 'teks', teks: 'SPP ini belum memiliki bukti pengeluaran.' });
-      return lap(d, kode, ['KUITANSI PEMBAYARAN'], blok, { draft: sppDraft(s), namaFile: `Kuitansi_${s.noSpp.replace(/\//g, '-')}` });
+      if (!bukti.length) blok.push({ jenis: 'teks', teks: `SPP ${s.noSpp} belum memiliki bukti pengeluaran.` });
+      });
+      const satu = daftar.length === 1 ? daftar[0] : null;
+      return lap(d, kode, ['KUITANSI PEMBAYARAN'], blok, {
+        draft: daftar.some((s) => sppDraft(s)),
+        namaFile: satu ? `Kuitansi_${satu.noSpp.replace(/\//g, '-')}` : `Kuitansi_${daftar.length}_SPP`,
+      });
     }
     case 'registerSpp': {
       const rows = [...d.spp].sort((a, b) => a.noSpp.localeCompare(b.noSpp));

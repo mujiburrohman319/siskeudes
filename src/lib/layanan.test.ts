@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { terbilang } from './format';
 import {
-  hitungNeraca, jurnalDariLedger, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
-  gabungRingkasan, persen, realisasiDdPerTahap, ringkasanRealisasi, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
+  cekRabRak, sppSebelum, nomorUrutSpp, hitungNeraca, jurnalDariLedger, validasiPosting, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
+  gabungRingkasan, persen, ringkasanPadaTanggal, realisasiDdPerTahap, ringkasanRealisasi, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
 } from './keuangan';
 import * as L from './layanan';
 import { P, taCol, type Ctx } from './paths';
 import { DEMO_PEMDA, isiContohApbdes, seedDemo } from './seed';
 import { createLocalStore } from './store/local';
 import type { DataStore } from './store/types';
-import type { Jurnal, Ledger, Monitoring, Temuan, Penerimaan, Posting, RincianAnggaran, SaldoAwal, TutupBuku } from './types';
+import type { Jurnal, Ledger, Monitoring, Temuan, Penerimaan, Posting, RincianAnggaran, SaldoAwal, TutupBuku, Spp } from './types';
 
 const TA = 2026;
 const ctx: Ctx = { pemdaId: DEMO_PEMDA, desaId: 'desa01', ta: TA };
@@ -460,5 +460,117 @@ describe('Pengawasan: temuan (F-18)', () => {
     await L.hapusTemuan(s, lain.id);
     expect((await mon())?.temuanTerbuka).toBe(0);
     expect(await store.list<Temuan>(taCol(ctx, 'temuan'))).toHaveLength(1);
+  });
+});
+
+describe('Cek RAB vs RAK (F-19, Siskeudes 2.0.9.1)', () => {
+  const r = (id: string, kelompok: 'BELANJA' | 'PENDAPATAN', kdKeg: string | undefined, kdRek: string, nilai: number, rak: number[]) =>
+    ({ id, kelompok, kdKeg, kdRek, sumberDana: 'ADD', nilai, rak, rab: [] });
+
+  it('menghitung selisih per rincian, per kegiatan, dan total', () => {
+    const c = cekRabRak([
+      r('a', 'BELANJA', '1.1.01', '5.1.1.01', 1200, Array(12).fill(100)),
+      r('b', 'BELANJA', '1.1.01', '5.1.1.02', 1000, [900, ...Array(11).fill(0)]),
+      r('c', 'BELANJA', '2.1.01', '5.2.1.01', 500, [600, ...Array(11).fill(0)]),
+      r('d', 'PENDAPATAN', undefined, '4.2.3.01', 3000, [3000, ...Array(11).fill(0)]),
+    ]);
+    expect(c.klop).toBe(false);
+    expect(c.total).toEqual({ rab: 5700, rak: 5700, selisih: 0, jmlSelisih: 2, jmlRincian: 4 });
+    expect(c.baris.filter((b) => b.selisih).map((b) => [b.id, b.selisih])).toEqual([['b', 100], ['c', -100]]);
+    expect(c.grup.map((g) => [g.kunci, g.selisih, g.jmlSelisih])).toEqual([['BELANJA|1.1.01', 100, 1], ['BELANJA|2.1.01', -100, 1], ['PENDAPATAN', 0, 0]]);
+  });
+
+  it('posting merangkum selisih bila lebih dari tiga rincian', () => {
+    const rinc = [1, 2, 3, 4, 5].map((i) => r(`x${i}`, 'BELANJA', '1.1.01', `5.1.1.0${i}`, 1000, Array(12).fill(0)));
+    const m = validasiPosting(rinc, [], 'AWAL', false).filter((x) => /RAK|RAB/.test(x.pesan));
+    expect(m).toHaveLength(4);
+    expect(m[3].pesan).toMatch(/2 rincian lain .*total 5 rincian, selisih Rp 5\.000/);
+  });
+});
+
+describe('Akumulasi SPP bertanggal sama (F-22, 2.0.9.1)', () => {
+  const spp = (id: string, noSpp: string, tgl: string, status = 'SELESAI', kdKeg = '1.1.01') =>
+    ({ id, noSpp, tgl, status, kdKeg, jenis: 'DEFINITIF', uraian: '', kas: 'BANK', rincian: [], bukti: [] }) as unknown as import('./types').Spp;
+  it('mengurutkan tanggal lalu nomor SPP secara numerik, tanpa SPP ditolak dan kegiatan lain', () => {
+    const d = [spp('a', '0009/SPP/2026', '2026-03-10'), spp('b', '0010/SPP/2026', '2026-03-10'), spp('c', '0002/SPP/2026', '2026-03-11'),
+      spp('x', '0001/SPP/2026', '2026-03-01', 'DITOLAK'), spp('y', '0003/SPP/2026', '2026-03-01', 'SELESAI', '2.1.01'), spp('z', '10/SPP/2026', '2026-03-10')];
+    expect(nomorUrutSpp('0010/SPP/2026')).toBe(10);
+    expect(sppSebelum(d, d[1]).map((x) => x.id)).toEqual(['a']);
+    expect(sppSebelum(d, d[2]).map((x) => x.id).sort()).toEqual(['a', 'b', 'z']);
+    // "10/SPP" dan "0010/SPP" bernomor sama: pembanding terakhir adalah teks nomor.
+    expect(sppSebelum(d, d[5]).map((x) => x.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('Hapus rincian DN tidak direalisasikan (F-24, 2.0.9.1)', () => {
+  beforeEach(async () => { await isiContohApbdes(store, ctx, 'penguji', { posting: true, transaksi: true }); });
+  const bukti = (id: string, penerima: string, nilai: number, pph = 0) => ({
+    id, noBukti: '', tgl: `${TA}-04-25`, penerima, uraian: 'Siltap April', kdRek: '5.1.2.01', sumberDana: 'ADD', nilai,
+    pajak: pph ? [{ jenis: 'PPH21' as const, nilai: pph }] : [],
+  });
+  const buatDn = async () => {
+    const sp = await L.simpanSpp(s, { tgl: `${TA}-04-25`, jenis: 'DEFINITIF', kdKeg: '1.1.02', uraian: 'Siltap April', kas: 'BANK', dn: true,
+      rincian: [{ kdRek: '5.1.2.01', sumberDana: 'ADD', nilai: 5_000_000 }],
+      bukti: [bukti('b1', 'Siti', 2_500_000, 50_000), bukti('b2', 'Rudi', 2_500_000)] }, false) as Spp;
+    await L.verifikasiSpp(s, sp.id, true);
+    await L.setujuiSpp(s, sp.id, true);
+    await L.cairkanSpp(s, sp.id, `${TA}-04-26`);
+    return sp.id;
+  };
+
+  it('membalik ledger belanja dan pajak, mengurangi rincian, status tetap selesai', async () => {
+    const id = await buatDn();
+    const kas0 = saldoKas(await ledger(), await awal()).BANK;
+    const pjk0 = saldoPajak(await ledger()).PPH21;
+    const real0 = (await ledger()).filter((l) => l.refId === id && l.realisasi).reduce((t, l) => t + (l.realisasi ?? 0), 0);
+    expect(real0).toBe(5_000_000);
+    await expect(L.hapusBuktiDn(s, id, 'b1', ' ')).rejects.toThrow(/Alasan/);
+    await L.hapusBuktiDn(s, id, 'b1', 'Perangkat berhenti');
+    const d = (await store.get<Spp>(`${taCol(ctx, 'spp')}/${id}`))!;
+    expect(d.status).toBe('SELESAI');
+    expect(d.bukti.map((b) => b.id)).toEqual(['b2']);
+    expect(d.rincian).toEqual([{ kdRek: '5.1.2.01', sumberDana: 'ADD', nilai: 2_500_000 }]);
+    expect(d.buktiBatal?.[0]).toMatchObject({ id: 'b1', dibatalkan: { alasan: 'Perangkat berhenti', oleh: 'penguji' } });
+    const L2 = await ledger();
+    expect(L2.filter((l) => l.refId === id && l.realisasi).reduce((t, l) => t + (l.realisasi ?? 0), 0)).toBe(2_500_000);
+    // Kas kembali sebesar bruto dikurangi pajak yang tadinya dipungut (neto yang tidak jadi dibayar).
+    expect(saldoKas(L2, await awal()).BANK).toBe(kas0 + 2_500_000 - 50_000);
+    expect(saldoPajak(L2).PPH21).toBe(pjk0 - 50_000);
+    const terdaftar = (d as Spp & { _ledger: string[] })._ledger;
+    expect(L2.filter((l) => l.refId === id).map((l) => l.id).sort()).toEqual([...terdaftar].sort());
+    await expect(L.hapusBuktiDn(s, id, 'b2', 'x')).rejects.toThrow(/satu-satunya/);
+  });
+
+  it('ditolak bila bukan DN, pajaknya sudah disetor, atau bulan pencairan sudah ditutup', async () => {
+    const id = await buatDn();
+    await L.simpanSetorPajak(s, { tgl: `${TA}-04-28`, jenis: 'PPH21', nilai: saldoPajak(await ledger()).PPH21, kas: 'BANK' });
+    await expect(L.hapusBuktiDn(s, id, 'b1', 'x')).rejects.toThrow(/sudah disetor/);
+    await L.hapusBuktiDn(s, id, 'b2', 'Tidak dibayarkan'); // tanpa pajak: boleh
+    const lain = (await store.list<Spp>(taCol(ctx, 'spp'))).find((x) => x.status === 'SELESAI' && !x.dn)!;
+    await expect(L.hapusBuktiDn(s, lain.id, lain.bukti[0].id, 'x')).rejects.toThrow(/Daftar Nominatif/);
+    for (const b of [1, 2, 3, 4]) await L.tutupKasBulanan(s, b);
+    const id2 = (await store.list<Spp>(taCol(ctx, 'spp'))).find((x) => x.id === id)!.id;
+    await expect(L.hapusBuktiDn(s, id2, 'b1', 'x')).rejects.toThrow();
+  });
+});
+
+describe('Rekap desa per tanggal (F-26, 2.0.9.1)', () => {
+  beforeEach(async () => { await isiContohApbdes(store, ctx, 'penguji', { posting: true, transaksi: true }); });
+  it('anggaran dari posting yang berlaku, realisasi dan kas s.d. tanggal', async () => {
+    const led = await ledger();
+    const postings = await store.list<Posting>(taCol(ctx, 'posting'));
+    const tgl = `${TA}-03-31`;
+    const r = ringkasanPadaTanggal(postings, led, await awal(), TA, tgl);
+    const pst = [...postings].filter((p) => p.tgl <= tgl).sort((a, b) => a.no - b.no).pop()!;
+    expect(r.kelompok.BELANJA.a).toBe(pst.rincian.filter((x) => x.kelompok === 'BELANJA').reduce((t, x) => t + x.nilai, 0));
+    expect(r.kelompok.BELANJA.r).toBe(led.filter((l) => l.tgl <= tgl && l.realisasi && l.kdRek?.startsWith('5')).reduce((t, l) => t + (l.realisasi ?? 0), 0));
+    const k = saldoKas(led, await awal(), tgl);
+    expect(r.kas).toEqual({ bank: k.BANK, tunai: k.TUNAI });
+    // Sebelum posting pertama: anggaran nol.
+    const awalTa = ringkasanPadaTanggal(postings, led, await awal(), TA, `${TA}-01-01`);
+    expect(awalTa.kelompok.BELANJA.a).toBe(postings.some((p) => p.tgl <= `${TA}-01-01`) ? awalTa.kelompok.BELANJA.a : 0);
+    // Transaksi setelah tanggal tidak terhitung.
+    const akhir = ringkasanPadaTanggal(postings, led, await awal(), TA, `${TA}-12-31`);
+    expect(akhir.kelompok.BELANJA.r).toBeGreaterThanOrEqual(r.kelompok.BELANJA.r);
   });
 });

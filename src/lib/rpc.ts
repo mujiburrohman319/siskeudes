@@ -47,6 +47,7 @@ export const DAFTAR_AKSI = {
   setujuiSpp: { izin: AKSI_SPP.setujui, jalankan: (s, a) => L.setujuiSpp(s, a1<typeof L.setujuiSpp>(a), a2<typeof L.setujuiSpp>(a), a3<typeof L.setujuiSpp>(a)) },
   cairkanSpp: { izin: AKSI_SPP.cairkan, jalankan: (s, a) => L.cairkanSpp(s, a1<typeof L.cairkanSpp>(a), a2<typeof L.cairkanSpp>(a)) },
   batalCairSpp: { izin: AKSI_SPP.cairkan, jalankan: (s, a) => L.batalCairSpp(s, a1<typeof L.batalCairSpp>(a)) },
+  hapusBuktiDn: { izin: AKSI_SPP.cairkan, jalankan: (s, a) => L.hapusBuktiDn(s, a1<typeof L.hapusBuktiDn>(a), a2<typeof L.hapusBuktiDn>(a), a3<typeof L.hapusBuktiDn>(a)) },
   spjPanjar: { izin: AKSI_SPP.spj, jalankan: (s, a) => L.spjPanjar(s, a1<typeof L.spjPanjar>(a), a2<typeof L.spjPanjar>(a)) },
   simpanSetorPajak: { izin: 'tulis', jalankan: (s, a) => L.simpanSetorPajak(s, a1<typeof L.simpanSetorPajak>(a)) },
   simpanMutasi: { izin: 'tulis', jalankan: (s, a) => L.simpanMutasi(s, a1<typeof L.simpanMutasi>(a)) },

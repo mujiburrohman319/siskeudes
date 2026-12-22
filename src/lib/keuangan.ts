@@ -59,14 +59,17 @@ export function validasiPosting(
   if (jenis === 'AWAL' && adaPosting) out.push({ level: 'error', pesan: 'Posting Awal Tahun sudah dilakukan. Gunakan Pergeseran atau Perubahan.' });
   if (jenis !== 'AWAL' && !adaPosting) out.push({ level: 'error', pesan: 'Lakukan Posting Awal Tahun terlebih dahulu.' });
   if (!rincian.length) out.push({ level: 'error', pesan: 'Belum ada rincian anggaran.' });
-  for (const r of rincian) {
-    const rak = sum(r.rak ?? [], (x) => x);
-    if (rak !== r.nilai) {
-      out.push({
-        level: 'error',
-        pesan: `RAK ${r.kdKeg ? r.kdKeg + ' / ' : ''}${r.kdRek} (${r.sumberDana}) = ${rak.toLocaleString('id-ID')}, tidak sama dengan anggaran ${r.nilai.toLocaleString('id-ID')}.`,
-      });
-    }
+  // RAB dan RAK wajib klop sebelum posting (setara penguncian Realisasi Kunci Anggaran Kas di Siskeudes 2.0.9.1).
+  const cek = cekRabRak(rincian);
+  const beda = cek.baris.filter((b) => b.selisih);
+  for (const r of beda.slice(0, 3)) {
+    out.push({
+      level: 'error',
+      pesan: `RAK ${r.kdKeg ? r.kdKeg + ' / ' : ''}${r.kdRek} (${r.sumberDana}) = ${r.rak.toLocaleString('id-ID')}, tidak sama dengan anggaran ${r.rab.toLocaleString('id-ID')}.`,
+    });
+  }
+  if (beda.length > 3) {
+    out.push({ level: 'error', pesan: `Masih ada ${beda.length - 3} rincian lain dengan RAK tidak sama dengan RAB (total ${beda.length} rincian, selisih Rp ${cek.total.selisih.toLocaleString('id-ID')}). Periksa di Cek RAB vs RAK.` });
   }
   if (jenis === 'AWAL') {
     for (const kw of kegiatanWajib) {
@@ -598,6 +601,18 @@ export function ringkasanRealisasi(snapshot: SnapshotRincian[], ledger: Ledger[]
   return g.hasil(sampaiBulan);
 }
 
+/**
+ * Ringkasan per tanggal (2.0.9.1, RptRekapDesa): anggaran dari posting terakhir yang berlaku pada tanggal itu,
+ * realisasi dan saldo kas hanya dari transaksi bertanggal sampai tanggal itu.
+ */
+export function ringkasanPadaTanggal(postings: Posting[], ledger: Ledger[], awal: SaldoAwal | null, ta: number, tgl: string): RingkasanRealisasi {
+  const pst = postingPada(postings, tgl);
+  const bln = Number(tgl.slice(5, 7)) || 12;
+  const r = ringkasanRealisasi(pst?.rincian ?? [], ledger.filter((l) => l.tgl <= tgl), awal, ta, bln);
+  const kas = saldoKas(ledger, awal, tgl);
+  return { ...r, kas: { bank: kas.BANK, tunai: kas.TUNAI } };
+}
+
 /** Gabungkan ringkasan beberapa desa (konsolidasi kabupaten). */
 export function gabungRingkasan(daftar: RingkasanRealisasi[]): RingkasanRealisasi {
   const g = new Akumulator();
@@ -614,3 +629,61 @@ export function gabungRingkasan(daftar: RingkasanRealisasi[]): RingkasanRealisas
 
 /** Persentase serapan (0–100, satu desimal); 0 bila anggaran nol. */
 export const persen = (x: AR) => (x.a ? Math.round((x.r / x.a) * 1000) / 10 : 0);
+
+// ---------- Cek RAB vs RAK (2.0.9.1, F-19) ----------
+export interface BarisCekRak { id: string; kelompok: KelompokAnggaran; kdKeg?: string; kdRek: string; sumberDana: string; rab: number; rak: number; selisih: number }
+export interface GrupCekRak { kunci: string; kelompok: KelompokAnggaran; kdKeg?: string; rab: number; rak: number; selisih: number; jmlSelisih: number }
+export interface HasilCekRak {
+  baris: BarisCekRak[];
+  /** Per kegiatan (belanja) atau per kelompok (pendapatan/pembiayaan). */
+  grup: GrupCekRak[];
+  total: { rab: number; rak: number; selisih: number; jmlSelisih: number; jmlRincian: number };
+  klop: boolean;
+}
+
+/** Bandingkan RAB (nilai rincian) dengan jumlah RAK 12 bulan; selisih = RAB − RAK. */
+export function cekRabRak(rincian: Pick<RincianAnggaran, 'id' | 'kelompok' | 'kdKeg' | 'kdRek' | 'sumberDana' | 'nilai' | 'rak'>[]): HasilCekRak {
+  const baris: BarisCekRak[] = rincian.map((r) => {
+    const rak = sum(r.rak ?? [], (x) => x);
+    return { id: r.id, kelompok: r.kelompok, kdKeg: r.kdKeg, kdRek: r.kdRek, sumberDana: r.sumberDana, rab: r.nilai, rak, selisih: r.nilai - rak };
+  }).sort((a, b) => a.kelompok.localeCompare(b.kelompok) || cmpKode(a.kdKeg ?? '0', b.kdKeg ?? '0') || cmpKode(a.kdRek, b.kdRek) || a.sumberDana.localeCompare(b.sumberDana));
+  const peta = new Map<string, GrupCekRak>();
+  for (const b of baris) {
+    const kunci = b.kelompok === 'BELANJA' ? `BELANJA|${b.kdKeg}` : b.kelompok;
+    const g = peta.get(kunci) ?? { kunci, kelompok: b.kelompok, kdKeg: b.kelompok === 'BELANJA' ? b.kdKeg : undefined, rab: 0, rak: 0, selisih: 0, jmlSelisih: 0 };
+    g.rab += b.rab; g.rak += b.rak; g.selisih += b.selisih; if (b.selisih) g.jmlSelisih++;
+    peta.set(kunci, g);
+  }
+  const jmlSelisih = baris.filter((b) => b.selisih).length;
+  return {
+    baris, grup: [...peta.values()],
+    total: { rab: sum(baris, (b) => b.rab), rak: sum(baris, (b) => b.rak), selisih: sum(baris, (b) => b.selisih), jmlSelisih, jmlRincian: baris.length },
+    klop: jmlSelisih === 0,
+  };
+}
+
+/** Posting APBDes yang berlaku pada suatu tanggal (posting terakhir dengan tgl ≤ tanggal itu). */
+export function postingPada(postings: Posting[], tgl: string): Posting | null {
+  return [...postings].filter((p) => p.tgl <= tgl).sort((a, b) => a.no - b.no).pop() ?? null;
+}
+
+/** Nomor urut dari "0012/SPP/2026" → 12 (untuk mengurutkan SPP bertanggal sama). */
+export function nomorUrutSpp(no: string): number {
+  const m = no.match(/\d+/);
+  return m ? Number(m[0]) : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * SPP yang diajukan sebelum `s` untuk kegiatan yang sama (akumulasi SPP-1/SPP-2): urut tanggal, lalu nomor SPP
+ * secara numerik bila tanggalnya sama (Siskeudes 2.0.9.1 memperbaiki akumulasi SPP bertanggal sama). SPP ditolak tidak dihitung.
+ */
+export function sppSebelum(daftar: Spp[], s: Spp): Spp[] {
+  const urut = (x: Spp) => [x.tgl, nomorUrutSpp(x.noSpp), x.noSpp] as const;
+  const [t, n, no] = urut(s);
+  return daftar.filter((x) => {
+    // Kegiatan yang sama; SPP pembiayaan tidak berkegiatan sehingga dikelompokkan bersama.
+    if (x.id === s.id || x.status === 'DITOLAK' || (x.kdKeg ?? '') !== (s.kdKeg ?? '')) return false;
+    const [tx, nx, nox] = urut(x);
+    return tx < t || (tx === t && (nx < n || (nx === n && nox < no)));
+  });
+}

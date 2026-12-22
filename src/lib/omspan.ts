@@ -1,7 +1,7 @@
 // Ekspor data realisasi untuk OMSPAN (F-16). Pengolahan data (angka s.d. tanggal cut-off) dipisah dari
 // tata letak Excel karena templat OMSPAN dapat berubah; angka diuji agar sama dengan LRA per sumber dana.
 // Tata letak kolom BELUM dicocokkan dengan templat resmi DJPb — periksa sebelum diunggah.
-import { realisasiDdPerTahap, cmpKode, kelompokDariRek, type BarisTahapDd } from './keuangan';
+import { postingPada, realisasiDdPerTahap, cmpKode, kelompokDariRek, type BarisTahapDd } from './keuangan';
 import type { Desa, KegiatanAnggaran, Ledger, Penerimaan, Posting, SnapshotRincian } from './types';
 
 export const VERSI_OMSPAN = 'draf-2026';
@@ -27,9 +27,7 @@ export interface DataOmspan {
 }
 
 /** Posting APBDes yang berlaku pada tanggal cut-off (posting terakhir dengan tanggal ≤ cut-off). */
-export function postingPada(postings: Posting[], cutoff: string): Posting | null {
-  return [...postings].filter((p) => p.tgl <= cutoff).sort((a, b) => a.no - b.no).pop() ?? null;
-}
+export { postingPada } from './keuangan';
 
 export function dataOmspan(inp: {
   desa: Pick<Desa, 'kode' | 'nama'>;

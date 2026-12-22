@@ -2,14 +2,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { terbilang } from './format';
 import {
   hitungNeraca, jurnalDariLedger, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
-  realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
+  gabungRingkasan, persen, realisasiDdPerTahap, ringkasanRealisasi, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
 } from './keuangan';
 import * as L from './layanan';
-import { taCol, type Ctx } from './paths';
+import { P, taCol, type Ctx } from './paths';
 import { DEMO_PEMDA, isiContohApbdes, seedDemo } from './seed';
 import { createLocalStore } from './store/local';
 import type { DataStore } from './store/types';
-import type { Jurnal, Ledger, Penerimaan, Posting, RincianAnggaran, SaldoAwal, TutupBuku } from './types';
+import type { Jurnal, Ledger, Monitoring, Temuan, Penerimaan, Posting, RincianAnggaran, SaldoAwal, TutupBuku } from './types';
 
 const TA = 2026;
 const ctx: Ctx = { pemdaId: DEMO_PEMDA, desaId: 'desa01', ta: TA };
@@ -374,5 +374,91 @@ describe('format', () => {
     expect(terbilang(1_250_000)).toBe('Satu juta dua ratus lima puluh ribu rupiah');
     expect(terbilang(11_000)).toBe('Sebelas ribu rupiah');
     expect(terbilang(1_000)).toBe('Seribu rupiah');
+  });
+});
+
+describe('Konsolidasi kabupaten (F-17)', () => {
+  const mon = (desaId = 'desa01') => store.get<Monitoring>(`${P.monitoring(DEMO_PEMDA)}/${TA}_${desaId}`);
+
+  it('ringkasan cocok dengan LRA dan diperbarui saat posting, tutup kas, dan manual', async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: true, transaksi: true });
+    const m0 = await mon();
+    // Ringkasan dibuat saat posting, sebelum transaksi contoh dicatat: anggaran terisi, realisasi nol.
+    expect(m0?.ringkasan?.kelompok.PENDAPATAN.a).toBe(1_230_000_000);
+    expect(m0?.ringkasan?.kelompok.BELANJA.r).toBe(0);
+
+    await L.tutupKasBulanan(s, 1);
+    const m1 = (await mon())!;
+    expect(m1.bulanTutup).toBe(1);
+    const r = m1.ringkasan!;
+    // Memuat seluruh transaksi tercatat, bukan hanya s.d. bulan yang ditutup.
+    expect(r.sampaiBulan).toBe(12);
+    expect(r.kelompok.PENDAPATAN.a).toBe(1_230_000_000);
+    const p = postingTerakhir(await store.list<Posting>(taCol(ctx, 'posting')))!;
+    const lra = lraPerRek(p.rincian, await ledger());
+    const real = (pref: string) => lra.filter((b) => b.kode.startsWith(pref)).reduce((t, b) => t + b.realisasi, 0);
+    expect(real('5')).toBeGreaterThan(0);
+    expect(r.kelompok.BELANJA.r).toBe(real('5'));
+    expect(r.kelompok.PENDAPATAN.r).toBe(real('4'));
+    expect(r.belanjaBulanan.reduce((t, x) => t + x, 0)).toBe(real('5'));
+    expect(r.bidang.reduce((t, b) => t + b.r, 0)).toBe(real('5'));
+    expect(r.sumberDana.reduce((t, b) => t + b.belanja.a, 0)).toBe(r.kelompok.BELANJA.a);
+    const kas = saldoKas(await ledger(), await awal());
+    expect(r.kas).toEqual({ bank: kas.BANK, tunai: kas.TUNAI });
+    expect(m1.realisasiBelanja).toBe(r.kelompok.BELANJA.r);
+
+    // Manual: sama dengan otomatis.
+    expect(await L.perbaruiRingkasan(s)).toEqual(r);
+  });
+
+  it('gabungan beberapa desa menjumlahkan dan persentase dihitung dari total', () => {
+    const a = ringkasanRealisasi([{ id: '1', kelompok: 'BELANJA', kdKeg: '1.1.01', kdRek: '5.1.1', sumberDana: 'ADD', nilai: 1000, rak: [] }], [], null, TA, 3);
+    const b = ringkasanRealisasi([{ id: '1', kelompok: 'BELANJA', kdKeg: '2.1.01', kdRek: '5.2.1', sumberDana: 'DDS', nilai: 3000, rak: [] }],
+      [{ id: 'l', tgl: `${TA}-02-01`, bulan: 2, noBukti: '', uraian: '', jenis: 'BELANJA', kas: 'BANK', masuk: 0, keluar: 1500, kdRek: '5.2.1', kdKeg: '2.1.01', sumberDana: 'DDS', refType: 'spp', refId: 'x', realisasi: 1500 }], null, TA, 5);
+    const g = gabungRingkasan([a, b]);
+    expect(g.sampaiBulan).toBe(3);
+    expect(g.kelompok.BELANJA).toEqual({ a: 4000, r: 1500 });
+    expect(persen(g.kelompok.BELANJA)).toBe(37.5);
+    expect(g.bidang.map((x) => x.kode)).toEqual(['1', '2']);
+    expect(g.sumberDana.map((x) => [x.kode, x.belanja.r])).toEqual([['ADD', 0], ['DDS', 1500]]);
+    expect(g.belanjaBulanan[1]).toBe(1500);
+    expect(g.kas.bank).toBe(-1500);
+    expect(persen({ a: 0, r: 5 })).toBe(0);
+  });
+});
+
+describe('Pengawasan: temuan (F-18)', () => {
+  const mon = () => store.get<Monitoring>(`${P.monitoring(DEMO_PEMDA)}/${TA}_desa01`);
+  const dasar = { tgl: `${TA}-03-10`, refJenis: 'spp' as const, kategori: 'KEUANGAN' as const, tingkat: 'TINGGI' as const, uraian: 'Kuitansi tanpa tanda tangan penerima' };
+
+  it('alur catat → tanggapi → buka kembali → selesai, dengan hitungan temuan terbuka di monitoring', async () => {
+    await expect(L.simpanTemuan(s, dasar)).rejects.toThrow(/Pilih transaksi/);
+    await expect(L.simpanTemuan(s, { ...dasar, refId: 'x', batasTgl: `${TA}-03-01` })).rejects.toThrow(/Batas waktu/);
+    const t = await L.simpanTemuan(s, { ...dasar, refId: 'spp1', refLabel: '0001/SPP', batasTgl: `${TA}-03-31` });
+    expect(t).toMatchObject({ status: 'TERBUKA', no: `0001/TMN/${TA}`, pemeriksa: 'penguji' });
+    await L.simpanTemuan(s, { ...dasar, refJenis: 'umum', uraian: 'Temuan kedua' });
+    expect((await mon())?.temuanTerbuka).toBe(2);
+
+    await expect(L.tanggapiTemuan(s, t.id, { teks: ' ' })).rejects.toThrow(/wajib/);
+    const t2 = await L.tanggapiTemuan(s, t.id, { teks: 'Sudah dilengkapi', lampiranUrl: 'https://contoh/bukti.pdf' });
+    expect(t2.status).toBe('DITANGGAPI');
+    await expect(L.hapusTemuan(s, t.id)).rejects.toThrow(/sudah ditanggapi/);
+
+    await expect(L.tutupTemuan(s, t.id, false)).rejects.toThrow(/alasan/);
+    const t3 = await L.tutupTemuan(s, t.id, false, 'Tanda tangan masih kurang satu');
+    expect(t3.status).toBe('TERBUKA');
+    expect(t3.tanggapan.map((x) => !!x.pemeriksa)).toEqual([false, true]);
+
+    const t4 = await L.tutupTemuan(s, t.id, true, 'Lengkap');
+    expect(t4.status).toBe('SELESAI');
+    expect(t4.ditutup?.catatan).toBe('Lengkap');
+    expect((await mon())?.temuanTerbuka).toBe(1);
+    await expect(L.tanggapiTemuan(s, t.id, { teks: 'x' })).rejects.toThrow(/selesai/);
+    await expect(L.simpanTemuan(s, { ...dasar, id: t.id, refId: 'spp1' })).rejects.toThrow(/selesai/);
+
+    const lain = (await store.list<Temuan>(taCol(ctx, 'temuan'))).find((x) => x.refJenis === 'umum')!;
+    await L.hapusTemuan(s, lain.id);
+    expect((await mon())?.temuanTerbuka).toBe(0);
+    expect(await store.list<Temuan>(taCol(ctx, 'temuan'))).toHaveLength(1);
   });
 });

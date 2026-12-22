@@ -70,7 +70,7 @@ export default function UsersPage() {
             ),
           },
         ]} />
-      <Modal open={!!mode} title={mode === 'semua' ? 'Create All User — satu user untuk setiap desa' : mode === 'baru' ? 'Tambah User' : 'Ubah User'} onCancel={() => setMode(null)} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnClose>
+      <Modal open={!!mode} title={mode === 'semua' ? 'Create All User — satu user untuk setiap desa' : mode === 'baru' ? 'Tambah User' : 'Ubah User'} onCancel={() => setMode(null)} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnHidden>
         <Form form={form} layout="vertical">
           {mode === 'semua' ? (
             <>

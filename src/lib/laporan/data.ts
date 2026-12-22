@@ -3,7 +3,7 @@ import { store } from '../store';
 import type { DataStore } from '../store/types';
 import type {
   Desa, Jurnal, KegiatanAnggaran, Kecamatan, KonfigurasiKab, Ledger, Pemda, Penerimaan, Posting, ProfilDesa,
-  NarasiCalk, PaguIndikatif, RefAkun, RefKegiatan, RincianAnggaran, RkpKegiatan, RpjmKegiatan, RpjmVisi, SaldoAwal, SetorPajak, Spp, TutupBuku, UsulanRkp,
+  NarasiCalk, PaguIndikatif, RefAkun, RefKegiatan, RincianAnggaran, RkpKegiatan, RpjmKegiatan, RpjmVisi, SaldoAwal, SetorPajak, Spp, TutupBuku, Temuan, UsulanRkp,
 } from '../types';
 import { AKUN_NERACA } from '../referensi';
 import { postingTerakhir } from '../keuangan';
@@ -33,6 +33,7 @@ export interface DataLap {
   tutupBuku: TutupBuku | null;
   pagu: PaguIndikatif[];
   usulan: UsulanRkp[];
+  temuan: Temuan[];
   calk: NarasiCalk | null;
 }
 
@@ -42,7 +43,7 @@ export function ambilData(ctx: Ctx, desa: Desa, konfig: KonfigurasiKab): Promise
 
 export async function ambilDataDari(store: DataStore, ctx: Ctx, desa: Desa, konfig: KonfigurasiKab): Promise<DataLap> {
   const L = <T,>(c: Parameters<typeof taCol>[1]) => store.list<T>(taCol(ctx, c));
-  const [pemda, kecs, profil, akun, keg, rincian, kegiatan, postings, spp, penerimaan, setorPajak, ledger, saldoAwal, jurnal, rpjm, rpjmVisi, rkp, tutupBuku, calk, pagu, usulan] = await Promise.all([
+  const [pemda, kecs, profil, akun, keg, rincian, kegiatan, postings, spp, penerimaan, setorPajak, ledger, saldoAwal, jurnal, rpjm, rpjmVisi, rkp, tutupBuku, calk, pagu, usulan, temuan] = await Promise.all([
     store.get<Pemda>(P.pemda(ctx.pemdaId)),
     store.list<Kecamatan>(P.kecamatan(ctx.pemdaId)),
     store.get<ProfilDesa>(`${P.desa(ctx)}/umum/profil`),
@@ -64,6 +65,7 @@ export async function ambilDataDari(store: DataStore, ctx: Ctx, desa: Desa, konf
     store.get<NarasiCalk>(taDoc(ctx, 'calk', 'main')),
     L<PaguIndikatif>('paguIndikatif'),
     L<UsulanRkp>('usulan'),
+    L<Temuan>('temuan'),
   ]);
   const akunMap = new Map<string, string>(Object.entries(AKUN_NERACA));
   for (const a of akun) akunMap.set(a.kode, a.nama);
@@ -72,6 +74,6 @@ export async function ambilDataDari(store: DataStore, ctx: Ctx, desa: Desa, konf
     akunMap, kegMap: new Map(keg.map((k) => [k.kode, k.nama])),
     rincian, kegiatan, postings, posting: postingTerakhir(postings), spp, penerimaan, setorPajak,
     ledger: [...ledger].sort((a, b) => a.tgl.localeCompare(b.tgl) || a.id.localeCompare(b.id)),
-    saldoAwal, jurnal, rpjm, rpjmVisi, rkp, tutupBuku, calk, pagu, usulan,
+    saldoAwal, jurnal, rpjm, rpjmVisi, rkp, tutupBuku, calk, pagu, usulan, temuan,
   };
 }

@@ -80,7 +80,7 @@ export default function JurnalPage() {
           ),
         },
       ]} />
-      <Modal open={!!edit} width={860} title="Jurnal Umum" onCancel={() => setEdit(null)} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnClose>
+      <Modal open={!!edit} width={860} title="Jurnal Umum" onCancel={() => setEdit(null)} onOk={simpan} okText="Simpan" cancelText="Batal" destroyOnHidden>
         <Form form={form} layout="vertical">
           <Row gutter={12}>
             <Col span={8}><Form.Item name="tgl" label="Tanggal" rules={[{ required: true }]}><DateInput /></Form.Item></Col>

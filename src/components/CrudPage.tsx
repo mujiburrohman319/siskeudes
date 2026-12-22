@@ -67,10 +67,12 @@ export function CrudPage<T extends { id: string }>(p: Props<T>) {
     return p.sort ? [...r].sort(p.sort) : r;
   }, [data, p.filter, p.sort, cari]);
 
+  // Nilai awal lewat initialValues: Form baru terpasang saat modal dibuka (destroyOnHidden), sehingga
+  // setFieldsValue sebelum terbuka akan hilang pada pembukaan pertama.
+  const [nilaiAwal, setNilaiAwal] = useState<Record<string, unknown>>({});
   const buka = (row: T | null) => {
     setEditing(row);
-    form.resetFields();
-    form.setFieldsValue(row ? (p.toForm ? p.toForm(row) : row) : p.defaults ?? {});
+    setNilaiAwal((row ? (p.toForm ? p.toForm(row) : row) : p.defaults ?? {}) as Record<string, unknown>);
     setOpen(true);
   };
 
@@ -137,8 +139,8 @@ export function CrudPage<T extends { id: string }>(p: Props<T>) {
         pagination={{ pageSize: 20, showSizeChanger: true }}
         summary={p.summary ? () => p.summary!(rows) : undefined} />
       <Modal open={open} title={`${editing ? 'Ubah' : 'Tambah'} ${p.title}`} onCancel={() => setOpen(false)} onOk={simpan}
-        okText="Simpan" cancelText="Batal" width={p.modalWidth ?? 640} destroyOnClose>
-        <Form form={form} layout="vertical" preserve={false}>
+        okText="Simpan" cancelText="Batal" width={p.modalWidth ?? 640} destroyOnHidden>
+        <Form form={form} layout="vertical" preserve={false} initialValues={nilaiAwal}>
           {p.fields.filter((f) => f.form !== false).map((f) => (
             <Form.Item key={f.name} name={f.name as string} label={f.label} help={f.help}
               rules={f.required ? [{ required: true, message: `${f.label} wajib diisi` }] : undefined}

@@ -52,6 +52,7 @@ beforeEach(async () => {
     }
     await setDoc(doc(f, `${TA}/jurnal/j1`), { tgl: '2026-01-10', posted: true, baris: [] });
     await setDoc(doc(f, `${TA}/audit/a1`), { aksi: 'X' });
+    await setDoc(doc(f, `${TA}/temuan/t1`), { uraian: 'Temuan', status: 'TERBUKA', tanggapan: [] });
     await setDoc(doc(f, 'pendaftaran/calon'), { uid: 'calon', email: 'calon@contoh.id', status: 'MENUNGGU' });
   });
 });
@@ -113,6 +114,19 @@ describe('koleksi keuangan hanya ditulis server', () => {
     await assertSucceeds(getDoc(doc(db('admin'), 'pemda/kab1/monitoring/2026_desaA')));
     await assertFails(getDoc(doc(db('opA'), 'pemda/kab1/monitoring/2026_desaA')));
     await assertFails(setDoc(doc(db('opA'), 'pemda/kab1/monitoring/2026_desaA'), { desaId: 'desaA', x: 1 }));
+  });
+});
+
+describe('pengawasan (temuan)', () => {
+  it('dibaca desa, APIP, dan kecamatan wilayahnya; tidak ditulis dari aplikasi oleh siapa pun', async () => {
+    await assertSucceeds(getDoc(doc(db('opA'), `${TA}/temuan/t1`)));
+    await assertSucceeds(getDoc(doc(db('apip'), `${TA}/temuan/t1`)));
+    await assertSucceeds(getDoc(doc(db('kec1'), `${TA}/temuan/t1`)));
+    await assertFails(getDoc(doc(db('adminLain'), `${TA}/temuan/t1`)));
+    await assertFails(updateDoc(doc(db('opA'), `${TA}/temuan/t1`), { status: 'SELESAI' }));
+    await assertFails(deleteDoc(doc(db('opA'), `${TA}/temuan/t1`)));
+    await assertFails(setDoc(doc(db('apip'), `${TA}/temuan/t2`), { uraian: 'x' }));
+    await assertFails(setDoc(doc(db('admin'), `${TA}/temuan/t2`), { uraian: 'x' }));
   });
 });
 

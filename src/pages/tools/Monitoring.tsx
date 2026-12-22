@@ -31,6 +31,7 @@ export default function MonitoringPage() {
           { title: 'Kecamatan', render: (_, r) => kecamatan.find((k) => k.id === r.desa.kecId)?.nama },
           { title: 'Posting', render: (_, r) => (r.m?.postingNo ? <Tag color="green">{r.m.postingTerakhir} #{r.m.postingNo} ({tglID(r.m.postingTgl)})</Tag> : <Tag color="red">Belum</Tag>) },
           { title: 'Anggaran Belanja', align: 'right', render: (_, r) => <Uang v={r.m?.anggaranBelanja} /> },
+          { title: 'Temuan terbuka', align: 'center', render: (_, r) => (r.m?.temuanTerbuka ? <Tag color="red">{r.m.temuanTerbuka}</Tag> : r.m ? '-' : '') },
           { title: 'Kas ditutup s.d.', render: (_, r) => (r.m?.bulanTutup ? <Tag color={r.m.bulanTutup >= blnLalu ? 'green' : 'orange'}>{BULAN[r.m.bulanTutup - 1]}</Tag> : <Tag color="red">Belum</Tag>) },
         ]} />
       <div style={{ color: '#888', fontSize: 12 }}>Klik dua kali baris untuk membuka desa. Di versi desktop fitur ini hanya untuk database SQL Server; di sini berlaku untuk semua desa.</div>

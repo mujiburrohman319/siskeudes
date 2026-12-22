@@ -74,10 +74,18 @@ export const MENU: MenuGroup[] = [
     ],
   },
   {
+    key: 'pengawasan', label: 'Pengawasan', items: [
+      { key: 'temuan', path: '/pengawasan/temuan', label: 'Temuan Pemeriksaan', desa: true },
+    ],
+  },
+  {
     key: 'tools', label: 'Tools', items: [
       { key: 'monitoring', path: '/tools/monitoring', label: 'Monitoring', kab: true },
+      { key: 'konsolidasi', path: '/tools/konsolidasi', label: 'Konsolidasi & Serapan', kab: true },
+      { key: 'omspan', path: '/tools/omspan', label: 'Ekspor OMSPAN' },
       { key: 'pesan', path: '/tools/pesan', label: 'Pesan Teks', kab: true },
       { key: 'kunci', path: '/tools/kunci', label: 'Kunci Transaksi Desa', kab: true },
+      { key: 'imporDesktop', path: '/tools/impor-desktop', label: 'Impor Siskeudes Desktop', desa: true },
       { key: 'backup', path: '/tools/backup', label: 'Backup & Data Simulasi' },
     ],
   },

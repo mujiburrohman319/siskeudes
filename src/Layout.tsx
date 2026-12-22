@@ -7,7 +7,7 @@ import { Alert, Avatar, Badge, Button, Drawer, Dropdown, Empty, Grid, Layout as 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from './context/App';
-import { tglID } from './lib/format';
+import { hariIni, tglID } from './lib/format';
 import { useCol } from './lib/hooks';
 import { P } from './lib/paths';
 import { MODE_FIREBASE, store } from './lib/store';
@@ -48,6 +48,32 @@ function PesanBell() {
         <Button type="text" shape="circle" size="large" icon={<BellOutlined />} aria-label="Pesan" />
       </Badge>
     </Popover>
+  );
+}
+
+/** Pengumuman tetap dari kabupaten untuk desa aktif (fitur 2.0.8 no. 25), dalam masa berlaku. */
+function PengumumanTetap() {
+  const { pemda, desa } = useApp();
+  const { data } = useCol<Pesan>(pemda ? P.pesan(pemda.id) : null);
+  const [tutup, setTutup] = useState<string[]>(() => { try { return JSON.parse(sessionStorage.getItem('sk-pengumuman-tutup') ?? '[]'); } catch { return []; } });
+  if (!desa) return null;
+  const hari = hariIni();
+  const list = data
+    .filter((p) => p.statis && (p.untukDesa === 'ALL' || p.untukDesa === desa.id) && p.tgl <= hari && (!p.sampai || p.sampai >= hari) && !tutup.includes(p.id))
+    .sort((a, b) => b.tgl.localeCompare(a.tgl));
+  if (!list.length) return null;
+  const sembunyi = (id: string) => {
+    const t = [...tutup, id];
+    setTutup(t);
+    try { sessionStorage.setItem('sk-pengumuman-tutup', JSON.stringify(t)); } catch { /* abaikan */ }
+  };
+  return (
+    <div className="sk-tumpuk" style={{ marginBottom: 16 }}>
+      {list.map((p) => (
+        <Alert key={p.id} type="info" showIcon closable onClose={() => sembunyi(p.id)} message={<b>{p.judul}</b>}
+          description={<span style={{ whiteSpace: 'pre-line' }}>{p.isi}{p.oleh ? <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12 }}>{p.oleh}, {tglID(p.tgl)}</Typography.Text> : null}</span>} />
+      ))}
+    </div>
   );
 }
 
@@ -166,7 +192,7 @@ export function Layout({ children }: { children: ReactNode }) {
           ) : aktif?.kab && !isKab ? (
             <Alert type="warning" showIcon message="Menu ini khusus pengguna kabupaten." />
           ) : (
-            <div className="sk-tumpuk sk-masuk" key={loc.pathname}>{children}</div>
+            <div className="sk-tumpuk sk-masuk" key={loc.pathname}><PengumumanTetap />{children}</div>
           )}
         </Content>
       </AL>

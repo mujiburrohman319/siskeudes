@@ -109,3 +109,25 @@ describe('lib/aksi di mode lokal', () => {
     expect(dipanggil).toEqual([['layanan', { aksi: 'tutupKasBulanan', ctx, args: [1] }]]);
   });
 });
+
+describe('pengawasan: izin pemeriksa (F-18)', () => {
+  const temuan = { tgl: `${TA}-03-10`, refJenis: 'umum', kategori: 'ADMINISTRASI', tingkat: 'SEDANG', uraian: 'Buku kas belum ditandatangani' };
+
+  it('APIP mencatat dan menutup, desa menanggapi, operator desa tidak bisa mencatat atau menutup', async () => {
+    const apip = user('APIP', { desaId: undefined });
+    const t = await panggil(apip, 'simpanTemuan', [temuan]) as { id: string };
+    await expect(panggil(user('OPERATOR_DESA'), 'simpanTemuan', [temuan])).rejects.toThrow(/pemeriksa/);
+    await expect(panggil(user('OPERATOR_DESA'), 'tutupTemuan', [t.id, true])).rejects.toThrow(/pemeriksa/);
+    await expect(panggil(apip, 'tanggapiTemuan', [t.id, { teks: 'x' }])).rejects.toThrow(/tidak berhak/);
+    await panggil(user('OPERATOR_DESA'), 'tanggapiTemuan', [t.id, { teks: 'Sudah ditandatangani' }]);
+    await panggil(apip, 'tutupTemuan', [t.id, true]);
+    await expect(panggil(user('APIP', { pemdaId: 'kab-lain', desaId: undefined }), 'simpanTemuan', [temuan])).rejects.toThrow(/pemeriksa/);
+    await expect(panggil(user('APIP', { desaId: undefined, aktif: false }), 'simpanTemuan', [temuan])).rejects.toThrow(/pemeriksa/);
+  });
+
+  it('kecamatan hanya untuk desa di wilayahnya', async () => {
+    await expect(panggil(user('KECAMATAN', { desaId: undefined, kecId: 'kec01' }), 'simpanTemuan', [temuan])).resolves.toBeTruthy();
+    await expect(panggil(user('KECAMATAN', { desaId: undefined, kecId: 'kec02' }), 'simpanTemuan', [temuan])).rejects.toThrow(/bukan wilayah/);
+    await expect(panggil(user('KECAMATAN', { desaId: undefined }), 'simpanTemuan', [temuan])).rejects.toThrow(/bukan wilayah/);
+  });
+});

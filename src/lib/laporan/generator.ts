@@ -1,5 +1,5 @@
 // Penyusun laporan: dari data mentah menjadi model Laporan.
-import { BULAN, padNo, rp, sum, terbilang, tglID, tglPanjang } from '../format';
+import { BULAN, hariIni, padNo, rp, sum, terbilang, tglID, tglPanjang } from '../format';
 import {
   cmpKode, hitungNeraca, jurnalDariLedger, realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, keyRinci, neracaAwal, pasanganPerubahan, realisasiPerKey, surplusKekayaan, totalAnggaran,
 } from '../keuangan';
@@ -11,6 +11,7 @@ import type { BarisLap, Blok, DefLaporan, Kolom, Laporan, Ttd } from './model';
 export const DAFTAR_LAPORAN: DefLaporan[] = [
   { kode: 'rpjm', nama: 'RPJM Desa', grup: 'Perencanaan' },
   { kode: 'paguIndikatif', nama: 'Pagu Indikatif Desa per Sumber Dana', grup: 'Perencanaan' },
+  { kode: 'temuan', nama: 'Daftar Temuan Pemeriksaan dan Tindak Lanjut', grup: 'Pertanggungjawaban' },
   { kode: 'duRkp', nama: 'Daftar Usulan RKP Desa (DU-RKP)', grup: 'Perencanaan' },
   { kode: 'rkp', nama: 'RKP Desa', grup: 'Perencanaan' },
   { kode: 'apbdes', nama: 'APBDes (Lampiran Perdes)', grup: 'Penganggaran' },
@@ -730,6 +731,21 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
       ]);
     }
     case 'calk': return calk(d);
+    case 'temuan': {
+      const STATUS: Record<string, string> = { TERBUKA: 'Terbuka', DITANGGAPI: 'Ditanggapi', SELESAI: 'Selesai' };
+      const rows = [...d.temuan].sort((a, b) => a.tgl.localeCompare(b.tgl) || a.no.localeCompare(b.no));
+      const hitung = (st: string) => rows.filter((t) => t.status === st).length;
+      return lap(d, kode, ['DAFTAR TEMUAN PEMERIKSAAN DAN TINDAK LANJUT', `Tahun Anggaran ${ta}`], [
+        { jenis: 'kv', pasangan: [['Jumlah temuan', `${rows.length} (terbuka ${hitung('TERBUKA')}, ditanggapi ${hitung('DITANGGAPI')}, selesai ${hitung('SELESAI')})`], ['Nilai temuan', `Rp ${sum(rows, (t) => t.nilai ?? 0).toLocaleString('id-ID')}`]] },
+        { jenis: 'tabel', kolom: [T('No', 22, 'tengah'), T('No. Temuan / Tgl', 70), T('Objek', 95), T('Uraian Temuan', '*'), T('Rekomendasi', 110), U('Nilai', 60), T('Tindak Lanjut Desa', 130), T('Status', 55)],
+          baris: rows.length ? rows.map((t, i) => ({ sel: [
+            i + 1, `${t.no}\n${tglID(t.tgl)}`, t.refLabel ?? t.refJenis, `${t.uraian}\n(${t.kategori}, ${t.tingkat})`, t.rekomendasi ?? '', t.nilai ?? 0,
+            t.tanggapan.filter((x) => !x.pemeriksa).map((x) => `${tglID(x.waktu.slice(0, 10))}: ${x.teks}`).join('\n') || '-',
+            `${STATUS[t.status]}${t.ditutup ? `\n${tglID(t.ditutup.tgl)}` : ''}`,
+          ] })) : [{ sel: ['', '', '', 'Tidak ada temuan.', '', '', '', ''] }] },
+        { jenis: 'ttd', tempatTgl: `${d.desa.nama}, ${tglPanjang(hariIni())}`, kolom: [{ jabatan: 'Kepala Desa', nama: d.profil.namaKades }] },
+      ], { orientasi: 'landscape' });
+    }
     case 'paguIndikatif': {
       const rows = rkpPerSumberDana(d.rkp, d.pagu);
       const rinc = d.posting?.rincian ?? d.rincian;

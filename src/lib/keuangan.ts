@@ -527,3 +527,90 @@ export function rkpPerSumberDana(rkp: Pick<RkpKegiatan, 'biaya' | 'sumberDana'>[
   }
   return [...m.values()].sort((a, b) => a.sumberDana.localeCompare(b.sumberDana));
 }
+
+/** Pasangan anggaran (a) dan realisasi (r). */
+export interface AR { a: number; r: number }
+
+/**
+ * Ringkasan realisasi satu desa untuk monitoring & konsolidasi kabupaten (F-17). Per sumber dana dan
+ * per bidang disimpan sebagai array agar tertimpa utuh saat dokumen monitoring ditulis dengan merge.
+ */
+export interface RingkasanRealisasi {
+  sampaiBulan: number;
+  kelompok: Record<KelompokAnggaran, AR>;
+  /** Pendapatan dan belanja per sumber dana. */
+  sumberDana: { kode: string; pendapatan: AR; belanja: AR }[];
+  /** Belanja per bidang (segmen pertama kode kegiatan). */
+  bidang: ({ kode: string } & AR)[];
+  /** Realisasi belanja per bulan (indeks 0 = Januari). */
+  belanjaBulanan: number[];
+  kas: { bank: number; tunai: number };
+}
+
+const ar0 = (): AR => ({ a: 0, r: 0 });
+const kelompok0 = (): Record<KelompokAnggaran, AR> => ({ PENDAPATAN: ar0(), BELANJA: ar0(), PEMBIAYAAN1: ar0(), PEMBIAYAAN2: ar0() });
+
+class Akumulator {
+  kelompok = kelompok0();
+  sd = new Map<string, { kode: string; pendapatan: AR; belanja: AR }>();
+  bidang = new Map<string, { kode: string } & AR>();
+  belanjaBulanan = Array(12).fill(0) as number[];
+  kas = { bank: 0, tunai: 0 };
+  sdOf(k: string) {
+    let x = this.sd.get(k);
+    if (!x) this.sd.set(k, (x = { kode: k, pendapatan: ar0(), belanja: ar0() }));
+    return x;
+  }
+  bidangOf(k: string) {
+    let x = this.bidang.get(k);
+    if (!x) this.bidang.set(k, (x = { kode: k, ...ar0() }));
+    return x;
+  }
+  hasil(sampaiBulan: number): RingkasanRealisasi {
+    return {
+      sampaiBulan, kelompok: this.kelompok,
+      sumberDana: [...this.sd.values()].sort((a, b) => a.kode.localeCompare(b.kode)),
+      bidang: [...this.bidang.values()].sort((a, b) => cmpKode(a.kode, b.kode)),
+      belanjaBulanan: this.belanjaBulanan, kas: this.kas,
+    };
+  }
+}
+
+export function ringkasanRealisasi(snapshot: SnapshotRincian[], ledger: Ledger[], awal: SaldoAwal | null, ta: number, sampaiBulan = 12): RingkasanRealisasi {
+  const g = new Akumulator();
+  const tambah = (kel: KelompokAnggaran, kdKeg: string | undefined, sdana: string | undefined, f: 'a' | 'r', v: number) => {
+    g.kelompok[kel][f] += v;
+    if (kel === 'PENDAPATAN') g.sdOf(sdana || '-').pendapatan[f] += v;
+    if (kel === 'BELANJA') {
+      g.sdOf(sdana || '-').belanja[f] += v;
+      g.bidangOf((kdKeg ?? '').split('.')[0] || '-')[f] += v;
+    }
+  };
+  for (const r of snapshot) tambah(r.kelompok, r.kdKeg, r.sumberDana, 'a', r.nilai);
+  for (const l of ledger) {
+    if (!l.realisasi || !l.kdRek || l.bulan > sampaiBulan) continue;
+    const kel = kelompokDariRek(l.kdRek);
+    tambah(kel, l.kdKeg, l.sumberDana, 'r', l.realisasi);
+    if (kel === 'BELANJA') g.belanjaBulanan[l.bulan - 1] += l.realisasi;
+  }
+  const kas = saldoKas(ledger, awal, sampaiBulan >= 12 ? undefined : `${ta}-${String(sampaiBulan).padStart(2, '0')}-31`);
+  g.kas = { bank: kas.BANK, tunai: kas.TUNAI };
+  return g.hasil(sampaiBulan);
+}
+
+/** Gabungkan ringkasan beberapa desa (konsolidasi kabupaten). */
+export function gabungRingkasan(daftar: RingkasanRealisasi[]): RingkasanRealisasi {
+  const g = new Akumulator();
+  const add = (x: AR, y: AR) => { x.a += y.a; x.r += y.r; };
+  for (const d of daftar) {
+    for (const k of Object.keys(g.kelompok) as KelompokAnggaran[]) add(g.kelompok[k], d.kelompok[k]);
+    for (const v of d.sumberDana) { const t = g.sdOf(v.kode); add(t.pendapatan, v.pendapatan); add(t.belanja, v.belanja); }
+    for (const v of d.bidang) add(g.bidangOf(v.kode), v);
+    d.belanjaBulanan.forEach((v, i) => { g.belanjaBulanan[i] += v; });
+    g.kas.bank += d.kas.bank; g.kas.tunai += d.kas.tunai;
+  }
+  return g.hasil(daftar.length ? Math.min(...daftar.map((d) => d.sampaiBulan)) : 12);
+}
+
+/** Persentase serapan (0–100, satu desimal); 0 bila anggaran nol. */
+export const persen = (x: AR) => (x.a ? Math.round((x.r / x.a) * 1000) / 10 : 0);

@@ -24,12 +24,25 @@ async function data(): Promise<DataLap> {
     await L.simpanRincian(s, { ...r, rab: [...r.rab, { uraian: 'Tambahan perubahan', volume: 1, satuan: 'Ls', harga: 5_000_000 }], rak: r.rak.map((x, i) => (i === 11 ? x + 5_000_000 : x)) });
   }
   await L.postingApbdes(s, { jenis: 'PERUBAHAN', tgl: `${ta}-09-01`, dasarHukum: `2 Tahun ${ta}`, tglDasarHukum: `${ta}-08-30` }, []);
+  const t = await L.simpanTemuan(s, { tgl: `${ta}-03-10`, refJenis: 'umum', kategori: 'PAJAK', tingkat: 'SEDANG', uraian: 'PPh 21 terlambat disetor', nilai: 150_000 });
+  await L.tanggapiTemuan(s, t.id, { teks: 'Sudah disetor 15 Maret' });
   const { ambilDataDari } = await import('./data');
   const desa = (await store.get<Desa>(`pemda/${DEMO_PEMDA}/desa/desa01`))!;
   return ambilDataDari(store, ctx, desa, konfigurasiDefault());
 }
 
 describe('laporan', () => {
+  it('daftar temuan memuat tanggapan desa dan status', async () => {
+    const d = await data();
+    const l = buatLaporan('temuan', d, {});
+    const tabel = l.blok.find((b) => b.jenis === 'tabel') as { baris: { sel: unknown[] }[] };
+    expect(tabel.baris).toHaveLength(1);
+    expect(tabel.baris[0].sel[3]).toMatch(/PPh 21 terlambat/);
+    expect(tabel.baris[0].sel[5]).toBe(150_000);
+    expect(tabel.baris[0].sel[6]).toMatch(/Sudah disetor 15 Maret/);
+    expect(tabel.baris[0].sel[7]).toBe('Ditanggapi');
+  });
+
   it('semua laporan dapat disusun dan dibuat definisi PDF-nya', async () => {
     const d = await data();
     const spp = d.spp[0] as Spp;

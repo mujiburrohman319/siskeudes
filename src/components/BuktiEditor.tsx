@@ -6,6 +6,7 @@ import { sum, uid } from '../lib/format';
 import { useDesaCol } from '../lib/useTa';
 import type { BuktiPengeluaran, Perangkat } from '../lib/types';
 import { DateInput, MoneyInput, PAJAK_OPTIONS, Uang } from './Input';
+import LampiranInput from './LampiranInput';
 
 export interface RekPilihan {
   kdRek: string;
@@ -95,7 +96,7 @@ export function BuktiEditor(p: {
             <Col span={8}><Form.Item name="bank" label="Bank"><Input /></Form.Item></Col>
             <Col span={8}><Form.Item name="noRekening" label="No. Rekening"><Input /></Form.Item></Col>
             <Col span={24}><Form.Item name="uraian" label="Uraian" rules={[{ required: true }]}><Input /></Form.Item></Col>
-            <Col span={24}><Form.Item name="lampiranUrl" label="Tautan bukti (Drive/arsip)" extra="Fitur 2.0.8 no. 17: tautan ke arsip digital bukti."><Input placeholder="https://..." /></Form.Item></Col>
+            <Col span={24}><Form.Item name="lampiranUrl" label="Bukti (tautan atau file)" extra="PDF/JPG/PNG maks. 5 MB, atau tautan arsip Drive."><LampiranInput /></Form.Item></Col>
           </Row>
           <Form.List name="pajak">
             {(fields, { add, remove }) => (

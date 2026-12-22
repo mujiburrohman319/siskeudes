@@ -4,7 +4,7 @@ import { DateInput, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { hariIni, tglID } from '../../lib/format';
 import { statusKegiatanWajib, validasiPosting } from '../../lib/keuangan';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { useAnggaran, useTa } from '../../lib/useTa';
 import type { JenisPosting, Posting as TPosting, RincianAnggaran } from '../../lib/types';
 

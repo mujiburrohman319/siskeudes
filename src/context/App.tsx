@@ -4,23 +4,16 @@ import { useCol, useDocu } from '../lib/hooks';
 import { cmpKode } from '../lib/keuangan';
 import type { Sesi } from '../lib/layanan';
 import { P, type Ctx } from '../lib/paths';
+import { AKSI_SPP, type AksiSpp } from '../lib/peran';
 import { konfigurasiDefault } from '../lib/seed';
 import { store } from '../lib/store';
 import type { AuthUser } from '../lib/store/types';
 import {
   ROLE_KAB, ROLE_READONLY, type AksiMenu, type Desa, type Kecamatan, type KonfigurasiKab, type Pemda,
-  type RefAkun, type RefKegiatan, type RefSumberDana, type Role, type UserProfile,
+  type RefAkun, type RefKegiatan, type RefSumberDana, type UserProfile,
 } from '../lib/types';
 
-export type AksiSpp = 'buat' | 'verifikasi' | 'setujui' | 'cairkan' | 'spj';
-
-const AKSI_SPP: Record<AksiSpp, Role[]> = {
-  buat: ['OPERATOR_DESA', 'PKA', 'KAUR_KEU', 'MAHASISWA', 'ADMIN_KAB', 'SUPERADMIN', 'DOSEN'],
-  verifikasi: ['SEKDES', 'OPERATOR_DESA', 'MAHASISWA', 'ADMIN_KAB', 'SUPERADMIN', 'DOSEN'],
-  setujui: ['KADES', 'OPERATOR_DESA', 'MAHASISWA', 'ADMIN_KAB', 'SUPERADMIN', 'DOSEN'],
-  cairkan: ['KAUR_KEU', 'OPERATOR_DESA', 'MAHASISWA', 'ADMIN_KAB', 'SUPERADMIN', 'DOSEN'],
-  spj: ['PKA', 'KAUR_KEU', 'OPERATOR_DESA', 'MAHASISWA', 'ADMIN_KAB', 'SUPERADMIN', 'DOSEN'],
-};
+export type { AksiSpp } from '../lib/peran';
 
 interface AppState {
   authUser: AuthUser | null;

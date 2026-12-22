@@ -2,7 +2,7 @@ import { Alert, Button, Card, Input, Modal, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { useAksi, useApp } from '../../context/App';
 import { BULAN, tglID } from '../../lib/format';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { useTa } from '../../lib/useTa';
 import type { PenutupanKas } from '../../lib/types';
 

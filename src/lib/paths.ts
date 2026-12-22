@@ -32,6 +32,12 @@ export type TaCol =
   | 'mutasi' | 'pengembalian' | 'penutupanKas' | 'ledger' | 'jurnal' | 'saldoAwal'
   | 'counter' | 'audit';
 
+/** Koleksi desa-tahun yang ikut backup/pulihkan. */
+export const KOLEKSI_TA: TaCol[] = [
+  'rkp', 'kegiatan', 'rincian', 'posting', 'spp', 'penerimaan', 'setorPajak', 'mutasi', 'pengembalian',
+  'penutupanKas', 'ledger', 'jurnal', 'saldoAwal', 'counter', 'audit',
+];
+
 export const desaCol = (c: Pick<Ctx, 'pemdaId' | 'desaId'>, name: DesaCol) => `${P.desa(c)}/${name}`;
 export const taCol = (c: Ctx, name: TaCol) => `${P.ta(c)}/${name}`;
 export const taDoc = (c: Ctx, name: TaCol, id: string) => `${P.ta(c)}/${name}/${id}`;

@@ -2,17 +2,18 @@ import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Card, Popconfirm, Space, Table, Typography, Upload } from 'antd';
 import { useAksi, useApp } from '../../context/App';
 import { tglID } from '../../lib/format';
-import { P, type TaCol } from '../../lib/paths';
+import * as L from '../../lib/aksi';
+import { KOLEKSI_TA, P } from '../../lib/paths';
 import { isiContohApbdes } from '../../lib/seed';
 import { MODE_FIREBASE, store } from '../../lib/store';
 import { resetLocal } from '../../lib/store/local';
 import { useTa } from '../../lib/useTa';
 import type { Audit } from '../../lib/types';
 
-const KOLEKSI: TaCol[] = ['rkp', 'kegiatan', 'rincian', 'posting', 'spp', 'penerimaan', 'setorPajak', 'mutasi', 'pengembalian', 'penutupanKas', 'ledger', 'jurnal', 'saldoAwal', 'counter', 'audit'];
+const KOLEKSI = KOLEKSI_TA;
 
 export default function BackupPage() {
-  const { ctx, desa, isKab, profile, readOnly } = useApp();
+  const { ctx, desa, isKab, profile, readOnly, sesi } = useApp();
   const aksi = useAksi();
   const { message } = App.useApp();
   const { data: audit } = useTa<Audit>('audit');
@@ -30,9 +31,8 @@ export default function BackupPage() {
   const impor = (file: File) => {
     void aksi(async () => {
       const j = JSON.parse(await file.text()) as { data: Record<string, { id: string }[]> };
-      const ops = Object.entries(j.data).flatMap(([c, rows]) => rows.map((r) => ({ type: 'set' as const, path: `${P.ta(ctx!)}/${c}/${r.id}`, data: r })));
-      await store.write(ops);
-      message.success(`${ops.length} dokumen dipulihkan.`);
+      const n = await L.pulihkanBackup(sesi!, j.data);
+      message.success(`${n} dokumen dipulihkan.`);
     });
     return false;
   };

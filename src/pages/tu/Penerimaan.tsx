@@ -5,11 +5,12 @@ import { AkunSelect, KasSelect, SumberDanaSelect, Uang } from '../../components/
 import { useApp } from '../../context/App';
 import { hariIni } from '../../lib/format';
 import { cmpKode } from '../../lib/keuangan';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { taCol } from '../../lib/paths';
 import { useAnggaran } from '../../lib/useTa';
 import type { Penerimaan } from '../../lib/types';
 import { useTa } from '../../lib/useTa';
+import LampiranInput from '../../components/LampiranInput';
 
 export default function PenerimaanPage() {
   const { ctx, sesi, akunMap } = useApp();
@@ -46,7 +47,7 @@ export default function PenerimaanPage() {
           { name: 'penyetor', label: 'Penyetor', table: false },
           { name: 'kas', label: 'Kas', required: true, width: 80, input: <KasSelect />, render: (v) => (v === 'BANK' ? 'Bank' : 'Tunai') },
           { name: 'nilai', label: 'Nilai', type: 'money', required: true },
-          { name: 'lampiranUrl', label: 'Tautan Bukti', table: false },
+          { name: 'lampiranUrl', label: 'Bukti (tautan atau file)', table: false, input: <LampiranInput /> },
         ]} />
       <Card title="Target dan Realisasi Penerimaan">
         <Table size="small" pagination={false} rowKey={(r) => r.kode + r.sd} dataSource={target}

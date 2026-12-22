@@ -1,0 +1,11 @@
+rules_version = '2';
+// Lampiran bukti diunggah lewat Cloud Function `unggahLampiran` (Admin SDK) yang memeriksa hak desa
+// dan membatasi jenis (PDF/JPG/PNG) serta ukuran (≤ 5 MB). File dibuka lewat tautan bertoken yang
+// dikembalikan fungsi tersebut, jadi klien tidak perlu akses langsung ke bucket.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

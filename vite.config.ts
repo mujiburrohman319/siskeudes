@@ -46,5 +46,5 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: 'node' },
+  test: { environment: 'node', exclude: ['**/node_modules/**', 'functions/**', 'tests/rules/**'] },
 } as never);

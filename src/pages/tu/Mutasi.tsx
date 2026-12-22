@@ -4,7 +4,7 @@ import { KasSelect, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { BULAN, hariIni, tglID } from '../../lib/format';
 import { saldoKas } from '../../lib/keuangan';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { taCol } from '../../lib/paths';
 import { useSaldoAwal, useTa } from '../../lib/useTa';
 import type { Ledger, Mutasi, PenutupanKas } from '../../lib/types';

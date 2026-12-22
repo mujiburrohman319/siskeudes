@@ -12,6 +12,18 @@ import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/
 import type { DataStore, NewUserInput } from './types';
 import { clean } from './types';
 
+/** Ubah galat Cloud Function menjadi kalimat untuk pengguna. */
+function pesanFungsi(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? '';
+  const msg = err instanceof Error ? err.message : String(err);
+  if (code === 'functions/not-found' || (code === 'functions/internal' && msg === 'internal') || msg.includes('Failed to fetch') || msg.includes('CORS')) {
+    return 'Layanan server belum siap (Cloud Functions belum dideploy atau sedang gangguan). Hubungi admin: jalankan "firebase deploy --only functions".';
+  }
+  if (code === 'functions/unauthenticated') return 'Sesi login berakhir. Silakan masuk lagi.';
+  if (code === 'functions/deadline-exceeded') return 'Server terlalu lama merespons. Periksa koneksi lalu coba lagi.';
+  return msg.replace(/^FirebaseError: /, '');
+}
+
 export function createFirebaseStore(): DataStore {
   const env = import.meta.env;
   const firebaseConfig = {
@@ -119,6 +131,15 @@ export function createFirebaseStore(): DataStore {
     subscribeDoc<T>(path: string, cb: (d: T | null) => void) {
       return onSnapshot(doc(db, path), (s) => cb((s.exists() ? withId(s.id, s.data()) : null) as T | null),
         (e) => { console.error(path, e); cb(null); });
+    },
+    // VITE_LAYANAN_SERVER=0 hanya untuk darurat (functions belum dideploy DAN rules lama masih aktif).
+    panggil: env.VITE_LAYANAN_SERVER === '0' ? undefined : async <T,>(nama: string, data: unknown) => {
+      try {
+        const res = await httpsCallable<unknown, T>(fns, nama, { timeout: 120_000 })(data);
+        return res.data;
+      } catch (err) {
+        throw new Error(pesanFungsi(err));
+      }
     },
     async nextNumber(counterPath) {
       return runTransaction(db, async (tx) => {

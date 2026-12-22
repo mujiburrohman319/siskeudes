@@ -3,10 +3,11 @@ import { CrudPage } from '../../components/CrudPage';
 import { AkunSelect, KasSelect, KegiatanSelect, SumberDanaSelect } from '../../components/Input';
 import { useApp } from '../../context/App';
 import { hariIni } from '../../lib/format';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { taCol } from '../../lib/paths';
 import { useAnggaran, useTa } from '../../lib/useTa';
 import type { KegiatanAnggaran, Pengembalian } from '../../lib/types';
+import LampiranInput from '../../components/LampiranInput';
 
 export default function PengembalianPage() {
   const { ctx, sesi, akunMap } = useApp();
@@ -30,7 +31,7 @@ export default function PengembalianPage() {
         { name: 'uraian', label: 'Uraian', required: true },
         { name: 'kas', label: 'Ke Kas', required: true, input: <KasSelect />, render: (v) => (v === 'BANK' ? 'Bank' : 'Tunai') },
         { name: 'nilai', label: 'Nilai', type: 'money', required: true },
-        { name: 'lampiranUrl', label: 'Tautan Bukti', table: false },
+        { name: 'lampiranUrl', label: 'Bukti (tautan atau file)', table: false, input: <LampiranInput /> },
       ]} />
   );
 }

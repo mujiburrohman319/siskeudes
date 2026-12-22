@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
-    "module": "commonjs", "target": "es2021", "outDir": "lib", "rootDir": "src",
-    "strict": true, "esModuleInterop": true, "skipLibCheck": true, "sourceMap": true
+    "module": "commonjs", "target": "es2022", "lib": ["es2023"], "noEmit": true,
+    "strict": true, "esModuleInterop": true, "skipLibCheck": true, "types": ["node"]
   },
   "include": ["src"]
 }

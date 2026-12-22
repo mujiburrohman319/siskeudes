@@ -5,7 +5,7 @@ import { AkunSelect, MoneyInput, SumberDanaSelect, Uang } from '../../components
 import { useAksi, useApp } from '../../context/App';
 import { sum } from '../../lib/format';
 import { bagiRata, cmpKode, nilaiRab } from '../../lib/keuangan';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { taDoc } from '../../lib/paths';
 import { KD_SILPA } from '../../lib/referensi';
 import { store } from '../../lib/store';

@@ -5,10 +5,11 @@ import { DateInput, MoneyInput, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { hariIni, sum, tglID } from '../../lib/format';
 import { jurnalDariLedger } from '../../lib/keuangan';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { AKUN_NERACA } from '../../lib/referensi';
 import { useTa } from '../../lib/useTa';
 import type { Jurnal, JurnalBaris, Ledger } from '../../lib/types';
+import LampiranInput from '../../components/LampiranInput';
 
 export default function JurnalPage() {
   const { sesi, akun, akunMap, hak, readOnly } = useApp();
@@ -100,7 +101,7 @@ export default function JurnalPage() {
               </>
             )}
           </Form.List>
-          <Form.Item name="lampiranUrl" label="Tautan bukti" style={{ marginTop: 12 }}><Input /></Form.Item>
+          <Form.Item name="lampiranUrl" label="Bukti (tautan atau file)" style={{ marginTop: 12 }}><LampiranInput /></Form.Item>
           <Typography.Text type="secondary">Kolom kiri debet, kanan kredit. Jumlah debet harus sama dengan kredit.</Typography.Text>
         </Form>
       </Modal>

@@ -1,7 +1,7 @@
 // Data awal: referensi, wilayah contoh, pengguna demo, dan APBDes contoh.
 // Semua nama desa dan angka bersifat fiktif untuk latihan.
 import { bagiRata } from './keuangan';
-import * as L from './layanan';
+import * as L from './aksi';
 import { P, taDoc, type Ctx } from './paths';
 import { KEGIATAN_WAJIB_DEFAULT, REF_AKUN, REF_KEGIATAN, REF_SUMBER_DANA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
@@ -65,12 +65,13 @@ export async function isiContohApbdes(store: DataStore, ctx: Ctx, oleh: string, 
       type: 'set' as const, path: taDoc(ctx, 'kegiatan', k),
       data: { kdKeg: k, nama: ref.get(k), pelaksana: k.startsWith('2') ? 'Kasi Kesejahteraan' : 'Kaur Umum', lokasi: 'Desa', waktu: '12 bulan', keluaran: '1 Tahun' },
     })),
-    { type: 'set' as const, path: taDoc(ctx, 'saldoAwal', 'main'), data: { kasBank: 20_000_000, kasTunai: 0, panjar: 0, utangPajak: 0 } },
     {
       type: 'set' as const, path: `${P.desa(ctx)}/umum/profil`,
       data: { alamat: 'Jl. Desa No. 1', namaKades: 'H. Abdul Rahman', namaSekdes: 'Siti Aminah', namaKaurKeu: 'Rudi Hartono', noPerdesApbdes: `1 Tahun ${ta}`, tglPerdesApbdes: `${ta}-01-02`, noPerkadesPenjabaran: `1 Tahun ${ta}`, tglPerkadesPenjabaran: `${ta}-01-03` },
     },
   ]);
+  // Saldo awal termasuk koleksi keuangan: lewat layanan (server di mode Firebase).
+  await L.simpanSaldoAwal(s, { kasBank: 20_000_000, kasTunai: 0, panjar: 0, utangPajak: 0 });
   const add = async (kelompok: KelompokAnggaran, kdRek: string, sumberDana: string, items: RabItem[], kdKeg?: string, rak?: number[]) => {
     const nilai = items.reduce((t, x) => t + x.volume * x.harga, 0);
     return L.simpanRincian(s, { kelompok, kdKeg, kdRek, sumberDana, rab: items, rak: rak ?? bagiRata(nilai) });

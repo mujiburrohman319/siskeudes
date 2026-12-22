@@ -25,17 +25,19 @@ Isi data contoh: **Tools › Backup & Data Simulasi › Isi contoh lengkap** (AP
 
 ## Menjalankan dengan Firebase
 
-1. Buat proyek di Firebase Console. Aktifkan **Authentication (Email/Password)**, **Firestore** (region `asia-southeast2`), dan paket **Blaze** bila memakai Cloud Functions.
+1. Buat proyek di Firebase Console. Aktifkan **Authentication (Email/Password)**, **Firestore** (region `asia-southeast2`), **Storage** (untuk lampiran bukti), dan paket **Blaze** (wajib: transaksi keuangan dijalankan Cloud Functions).
 2. Salin `.env.example` → `.env`, isi konfigurasi aplikasi web.
    Bila database Firestore **bukan** `(default)` (mis. bernama `siskeudes`), isi `VITE_FIREBASE_DATABASE_ID`, `FIRESTORE_DB` di `functions/.env`, dan `"database"` di `firebase.json` dengan nama yang sama. Repo ini sudah diatur untuk database `siskeudes`.
 3. Salin `.firebaserc.example` → `.firebaserc`, isi project id.
-4. Deploy rules & functions:
+4. Deploy functions, lalu rules (urutan penting: rules baru menolak penulisan keuangan dari browser, jadi fungsi `layanan` harus sudah ada):
    ```bash
    npm i -g firebase-tools
    firebase login
    cd functions && npm install && cd ..
-   firebase deploy --only firestore,functions
+   firebase deploy --only functions
+   firebase deploy --only firestore,storage
    ```
+   Baru setelah itu rollout aplikasi web (merge ke `main` untuk App Hosting).
 5. **Super Admin pertama**: buat user di Authentication, lalu buat dokumen `users/{uid}` di Firestore:
    ```json
    { "uid": "<uid>", "email": "superadmin@...", "nama": "Super Admin", "role": "SUPERADMIN", "pemdaId": "sambas", "aktif": true }
@@ -44,6 +46,14 @@ Isi data contoh: **Tools › Backup & Data Simulasi › Isi contoh lengkap** (AP
 6. Lanjutkan di aplikasi: Parameter › Data Wilayah (kecamatan & desa) → File › Pengaturan UserID (Tambah User / Create All User).
 7. Hosting: `npm run build && firebase deploy --only hosting`.
    Alternatif **Firebase App Hosting** (deploy otomatis dari GitHub): buildpack menjalankan `npm run build` lalu `npm start` (`server.mjs`, menyajikan `dist/` di `$PORT`). Atur variabel `VITE_FIREBASE_*` di `apphosting.yaml` (availability `BUILD`); tanpa itu aplikasi berjalan dalam mode lokal.
+
+### Keamanan transaksi (validasi di server)
+
+- Di mode Firebase, semua aksi keuangan (posting, penerimaan, SPP → cair → SPJ, pajak, mutasi, pengembalian, penutupan kas, jurnal, saldo awal, pulihkan backup) dikirim ke Cloud Function `layanan`. Fungsi ini memeriksa peran (`src/lib/rpc.ts`), lalu menjalankan aturan yang sama dengan mode lokal (`src/lib/layanan.ts`): sisa pagu, kontrol RAK dari konfigurasi kabupaten, saldo kas, kunci bulan.
+- `firestore.rules` menolak penulisan langsung ke `ledger`, `spp`, `penerimaan`, `setorPajak`, `mutasi`, `pengembalian`, `posting`, `jurnal`, `saldoAwal`, `penutupanKas`, `audit`, `counter`, dan `monitoring`.
+- Lampiran bukti (PDF/JPG/PNG ≤ 5 MB) diunggah lewat fungsi `unggahLampiran` ke Cloud Storage; `storage.rules` menutup akses langsung. Mode lokal menyimpan file ≤ 500 KB di browser.
+- Darurat saja: `VITE_LAYANAN_SERVER=0` membuat aplikasi menulis langsung seperti versi lama (hanya bekerja bila rules lama masih aktif).
+- Uji rules di emulator (perlu Java 11+): `npm run test:rules`.
 
 ### Organisasi & akun
 

@@ -4,11 +4,12 @@ import { CrudPage } from '../../components/CrudPage';
 import { KasSelect, PAJAK_OPTIONS, Uang } from '../../components/Input';
 import { useApp } from '../../context/App';
 import { hariIni } from '../../lib/format';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { taCol } from '../../lib/paths';
 import { PAJAK_LABEL } from '../../lib/referensi';
 import { useTa } from '../../lib/useTa';
 import type { JenisPajak, Ledger, SetorPajak } from '../../lib/types';
+import LampiranInput from '../../components/LampiranInput';
 
 export default function PajakPage() {
   const { ctx, sesi } = useApp();
@@ -44,7 +45,7 @@ export default function PajakPage() {
           { name: 'ntpn', label: 'NTPN' },
           { name: 'kas', label: 'Dari Kas', required: true, input: <KasSelect />, render: (v) => (v === 'BANK' ? 'Bank' : 'Tunai') },
           { name: 'nilai', label: 'Nilai', type: 'money', required: true },
-          { name: 'lampiranUrl', label: 'Tautan Bukti', table: false },
+          { name: 'lampiranUrl', label: 'Bukti (tautan atau file)', table: false, input: <LampiranInput /> },
         ]} />
     </>
   );

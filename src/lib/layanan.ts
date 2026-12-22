@@ -7,7 +7,7 @@ import {
   cekPeriodeTerbuka, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab, petaAnggaran, postingTerakhir,
   realisasiPerKey, saldoKas, saldoPajak, sisaPagu, totalAnggaran, validasiPosting,
 } from './keuangan';
-import { P, taCol, taDoc, type Ctx, type TaCol } from './paths';
+import { KOLEKSI_TA, P, taCol, taDoc, type Ctx, type TaCol } from './paths';
 import { KD_SILPA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
 import type {
@@ -537,4 +537,26 @@ export async function hapusJurnal(s: Sesi, id: string) {
   if (!j) return;
   if (j.posted) throw new Error('Jurnal yang sudah diposting tidak dapat dihapus.');
   await s.store.write([{ type: 'delete', path: taDoc(s.ctx, 'jurnal', id) }, auditOp(s, 'HAPUS_JURNAL', id)]);
+}
+
+// ===================== BACKUP =====================
+
+const ID_AMAN = /^[A-Za-z0-9_-]{1,120}$/;
+
+/** Pulihkan file backup JSON ke desa-tahun aktif. Hanya koleksi desa-tahun yang dikenal; dokumen ber-ID sama ditimpa. */
+export async function pulihkanBackup(s: Sesi, data: Record<string, { id: string }[]>) {
+  if (!data || typeof data !== 'object') throw new Error('Format file backup tidak dikenali.');
+  const ops: WriteOp[] = [];
+  for (const [c, rows] of Object.entries(data)) {
+    if (!(KOLEKSI_TA as string[]).includes(c)) throw new Error(`Koleksi "${c}" tidak dikenal dalam file backup.`);
+    if (!Array.isArray(rows)) throw new Error(`Isi koleksi "${c}" harus berupa daftar.`);
+    for (const r of rows) {
+      if (!r || typeof r.id !== 'string' || !ID_AMAN.test(r.id)) throw new Error(`ID dokumen tidak valid di koleksi "${c}".`);
+      ops.push({ type: 'set', path: taDoc(s.ctx, c as TaCol, r.id), data: r });
+    }
+  }
+  if (!ops.length) throw new Error('File backup kosong.');
+  ops.push(auditOp(s, 'PULIHKAN_BACKUP', 'backup', `${ops.length} dokumen`));
+  await s.store.write(ops);
+  return ops.length - 1;
 }

@@ -4,7 +4,7 @@ import { MoneyInput, Uang } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
 import { BULAN, sum } from '../../lib/format';
 import { bagiRata, cmpKode } from '../../lib/keuangan';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { useTa } from '../../lib/useTa';
 import type { KelompokAnggaran, RincianAnggaran } from '../../lib/types';
 

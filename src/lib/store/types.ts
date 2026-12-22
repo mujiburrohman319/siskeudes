@@ -36,6 +36,11 @@ export interface DataStore {
   subscribeDoc<T>(path: string, cb: (doc: T | null) => void): () => void;
   /** Penomoran berurutan (transaksi). */
   nextNumber(counterPath: string): Promise<number>;
+  /**
+   * Panggil Cloud Function (mode Firebase). Bila ada, aksi keuangan (lib/aksi.ts) dijalankan di server;
+   * bila tidak ada (mode lokal, server), layanan.ts dijalankan langsung.
+   */
+  panggil?<T = unknown>(nama: string, data: unknown): Promise<T>;
   auth: AuthAdapter;
 }
 

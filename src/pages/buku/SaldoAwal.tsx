@@ -2,7 +2,7 @@ import { Button, Card, Col, Form, Input, Row, Typography } from 'antd';
 import { useEffect } from 'react';
 import { MoneyInput } from '../../components/Input';
 import { useAksi, useApp } from '../../context/App';
-import * as L from '../../lib/layanan';
+import * as L from '../../lib/aksi';
 import { useSaldoAwal } from '../../lib/useTa';
 import type { SaldoAwal } from '../../lib/types';
 

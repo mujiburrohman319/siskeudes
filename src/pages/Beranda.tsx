@@ -10,7 +10,7 @@ import { P } from '../lib/paths';
 import { konfigurasiDefault, seedReferensi } from '../lib/seed';
 import { store } from '../lib/store';
 import { BULAN, rp, sum } from '../lib/format';
-import { saldoKas, saldoPajak, saldoPanjar, statusKegiatanWajib } from '../lib/keuangan';
+import { saldoKas, saldoPajak, saldoPanjar, statusKegiatanWajib, peringatanAdd } from '../lib/keuangan';
 import { useAnggaran, useSaldoAwal, useTa } from '../lib/useTa';
 import type { Ledger, PenutupanKas, RincianAnggaran, Spp } from '../lib/types';
 
@@ -56,6 +56,7 @@ function BerandaDesa() {
   const bulanTutup = tutup.length ? Math.max(...tutup.map((x) => x.bulan)) : 0;
   const wajib = statusKegiatanWajib(rincian, konfig.kegiatanWajib);
   const antre = (s: Spp['status']) => spp.filter((x) => x.status === s).length;
+  const warnAdd = useMemo(() => (posting ? peringatanAdd({ rincian: posting.rincian, ledger, pagu: konfig.paguAdd?.find((x) => x.desaId === desa?.id) }) : []), [posting, ledger, konfig, desa]);
 
   const pct = (a: number, b?: number) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
   const totalPajak = sum(Object.values(pajak), (x) => x);
@@ -100,6 +101,8 @@ function BerandaDesa() {
       </div>
 
       {!posting && <Alert type="warning" showIcon message="APBDes belum diposting" description={<>Lengkapi <Link to="/anggaran/rincian">Isian Data Anggaran</Link> dan <Link to="/anggaran/rak">RAK</Link>, lalu lakukan <Link to="/anggaran/posting">Posting APBDes</Link>.</>} />}
+
+      {warnAdd.map((w) => <Alert key={w} type="warning" showIcon style={{ marginBottom: 12 }} message="Alokasi Dana Desa (PMK 82/2026)" description={<>{w} <Link to="/laporan">Lihat laporan Realisasi ADD per Jalur</Link>.</>} />)}
 
       <Row gutter={[20, 20]}>
         {kpi.map((k) => (

@@ -1,6 +1,7 @@
 // Penyusun laporan: dari data mentah menjadi model Laporan.
 import { BULAN, hariIni, padNo, rp, sum, terbilang, tglID, tglPanjang } from '../format';
 import {
+  adalahAdd, adalahSiltap, JALUR_ADD_LABEL, kategoriSiltap, kebutuhanSiltap, KATEGORI_SILTAP_LABEL, peringatanAdd, realisasiAddPerBulan, type BarisAddBulan,
   cekRabRak, cmpKode, hitungNeraca, jurnalDariLedger, nomorUrutSpp, postingPada, sppSebelum, realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, keyRinci, neracaAwal, pasanganPerubahan, realisasiPerKey, surplusKekayaan, totalAnggaran,
 } from '../keuangan';
 import { DASAR_HUKUM_PERDES, PAJAK_LABEL, REF_SUMBER_DANA } from '../referensi';
@@ -41,6 +42,8 @@ export const DAFTAR_LAPORAN: DefLaporan[] = [
   { kode: 'bukuPanjar', nama: 'Buku Pembantu Panjar', grup: 'Penatausahaan', param: ['bulan'] },
   { kode: 'bukuKegiatan', nama: 'Buku Pembantu Kas Kegiatan', grup: 'Penatausahaan', param: ['kegiatan'] },
   { kode: 'rekapSiltap', nama: 'Rekap Realisasi Siltap/Tunjangan', grup: 'Penatausahaan', param: ['bulan'] },
+  { kode: 'realisasiAdd', nama: 'Realisasi ADD per Jalur dan Penghasilan Tetap (PMK 82/2026)', grup: 'Penatausahaan' },
+  { kode: 'kebutuhanSiltap', nama: 'Rekap Kebutuhan Penghasilan Tetap', grup: 'Penatausahaan' },
   { kode: 'jurnal', nama: 'Jurnal', grup: 'Pembukuan', param: ['bulan'] },
   { kode: 'bukuBesar', nama: 'Buku Besar', grup: 'Pembukuan', param: ['bulan', 'akun'] },
   { kode: 'neracaSaldo', nama: 'Neraca Saldo', grup: 'Pembukuan', param: ['bulan'] },
@@ -168,7 +171,7 @@ function bukuKas(d: DataLap, kode: string, judul: string, filter: (l: Ledger) =>
     const m = masukFn(l), k = keluarFn(l);
     if (!m && !k) continue;
     saldo += m - k; tm += m; tk += k;
-    baris.push({ sel: [tglID(l.tgl), l.noBukti, l.uraian, ...(kolomTambahan ? [kolomTambahan.f(l)] : []), m || null, k || null, saldo] });
+    baris.push({ sel: [tglID(l.tgl), l.noBukti, l.jalurAdd ? `${l.uraian} [ADD ${JALUR_ADD_LABEL[l.jalurAdd]}]` : l.uraian, ...(kolomTambahan ? [kolomTambahan.f(l)] : []), m || null, k || null, saldo] });
   }
   baris.push({ sel: ['', '', 'JUMLAH', ...(kolomTambahan ? [''] : []), tm, tk, saldo], tebal: true, latar: true });
   return lap(d, kode, [judul, `Periode Januari s.d. ${nmBulan(bulan)} ${d.ctx.ta}`], [
@@ -905,6 +908,44 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
           baris: [...perPenerima].map(([k, v]) => ({ sel: [k, v] })) } as Blok] : []),
         ttdKades(d),
       ]);
+    }
+    case 'realisasiAdd': {
+      // PMK 82/2026: ADD masuk lewat jalur pusat (potongan DAU, diprioritaskan siltap), kabupaten, dan pusat (sanksi).
+      const pst = butuhPosting();
+      const rows = realisasiAddPerBulan(d.ledger);
+      const paguDesa = d.konfig.paguAdd?.find((x) => x.desaId === d.desa.id) ?? null;
+      const angAdd = sum(pst.rincian.filter((r) => r.kelompok === 'PENDAPATAN' && adalahAdd(r.kdRek)), (r) => r.nilai);
+      const angSiltap = sum(pst.rincian.filter((r) => r.kelompok === 'BELANJA' && adalahSiltap(r.kdRek)), (r) => r.nilai);
+      const jml = (f: (x: BarisAddBulan) => number) => sum(rows, f);
+      const total = (x: BarisAddBulan) => x.terima.PUSAT_DAU + x.terima.KABUPATEN + x.terima.PUSAT_SANKSI;
+      const baris: BarisLap[] = rows.map((x) => ({ sel: [BULAN[x.bulan - 1], x.terima.PUSAT_DAU, x.terima.KABUPATEN, x.terima.PUSAT_SANKSI, total(x), x.siltap, x.sisaPusatKumulatif] }));
+      baris.push({ sel: ['Jumlah', jml((x) => x.terima.PUSAT_DAU), jml((x) => x.terima.KABUPATEN), jml((x) => x.terima.PUSAT_SANKSI), jml(total), jml((x) => x.siltap), rows.at(-1)!.sisaPusatKumulatif], tebal: true, latar: true });
+      const warn = peringatanAdd({ rincian: pst.rincian, ledger: d.ledger, pagu: paguDesa });
+      return lap(d, kode, ['REALISASI ALOKASI DANA DESA PER JALUR PENYALURAN', 'DAN PEMBAYARAN PENGHASILAN TETAP', `Tahun Anggaran ${ta}`], [
+        { jenis: 'kv', pasangan: [
+          ['Anggaran pendapatan ADD (APBDes)', rp(angAdd)],
+          ['Pagu ADD menurut Perbup', paguDesa ? `${rp(paguDesa.pagu)}${d.konfig.perbupAdd ? ` (${d.konfig.perbupAdd})` : ''}` : 'belum diisi kabupaten'],
+          ['Bagian pusat (potongan DAU) setahun', paguDesa?.paguPusat ? rp(paguDesa.paguPusat) : '-'],
+          ['Anggaran Penghasilan Tetap', rp(angSiltap)],
+        ] },
+        { jenis: 'tabel', kolom: [T('Bulan', '*'), U('Pusat (potongan DAU)', 80), U('Kabupaten/kota', 80), U('Pusat (sanksi)', 75), U('Jumlah ADD', 80), U('Penghasilan Tetap', 80), U('Sisa ADD pusat kumulatif', 85)], baris },
+        { jenis: 'teks', teks: 'Sisa ADD pusat kumulatif = ADD dari pusat (potongan DAU dan sanksi) dikurangi Penghasilan Tetap yang dibayar, sejak Januari. Nilai negatif berarti sebagian Penghasilan Tetap dibayar dari ADD kabupaten atau sumber lain. Dasar: PMK 82/2026 Pasal 5, 6 ayat (2), dan 20.', miring: true, ukuran: 8 },
+        ...(warn.length ? [{ jenis: 'teks' as const, teks: 'Perlu perhatian:', tebal: true }, ...warn.map((w) => ({ jenis: 'teks' as const, teks: `• ${w}` }))] : []),
+        ttdKaur(d),
+      ], { orientasi: 'landscape' });
+    }
+    case 'kebutuhanSiltap': {
+      // PMK 82/2026 Pasal 6 ayat (4) dan 21: kebutuhan Penghasilan Tetap jadi dasar pembagian potongan DAU per desa.
+      const k = kebutuhanSiltap(d.perangkat);
+      const daftar = [...d.perangkat].filter((x) => kategoriSiltap(x.jabatan)).sort((a, b) => (kategoriSiltap(a.jabatan) ?? '').localeCompare(kategoriSiltap(b.jabatan) ?? '') || a.nama.localeCompare(b.nama));
+      return lap(d, kode, ['REKAPITULASI KEBUTUHAN PENGHASILAN TETAP', 'KEPALA DESA DAN PERANGKAT DESA', `Tahun Anggaran ${ta}`], [
+        { jenis: 'tabel', kolom: [T('Kategori', '*'), T('Jumlah orang', 60, 'kanan'), U('Siltap per bulan', 90), U('Kebutuhan setahun', 95)],
+          baris: [...k.baris.map((b) => ({ sel: [KATEGORI_SILTAP_LABEL[b.kategori], b.jumlah, b.bulan, b.tahun] })), { sel: ['Jumlah', k.jumlah, k.bulan, k.tahun], tebal: true, latar: true }] },
+        { jenis: 'tabel', judul: 'Rincian aparatur', kolom: [T('No', 25, 'tengah'), T('Nama', '*'), T('Jabatan', 130), T('Kategori', 110), U('Siltap per bulan', 90)],
+          baris: daftar.map((x, i) => ({ sel: [i + 1, x.nama, x.jabatan, KATEGORI_SILTAP_LABEL[kategoriSiltap(x.jabatan)!], x.siltap ?? 0] })) },
+        ...(k.baris.some((b) => b.tanpaSiltap) ? [{ jenis: 'teks' as const, teks: `${sum(k.baris, (b) => b.tanpaSiltap)} aparatur belum diisi nilai siltapnya di Data Perangkat.`, miring: true }] : []),
+        ttdKades(d, [{ jabatan: 'Sekretaris Desa', nama: d.profil.namaSekdes }]),
+      ], { draft: k.baris.some((b) => b.tanpaSiltap) });
     }
     case 'ddTahap': {
       const pst = butuhPosting();

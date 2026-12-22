@@ -287,6 +287,12 @@ export const REK_SWADAYA = '4.1.3';
 export const KD_SILPA = '6.1.1.01';
 /** Rekening pendapatan Dana Desa (penerimaannya wajib diberi tahap penyaluran). */
 export const REK_DANA_DESA = '4.2.1';
+/** Pendapatan Alokasi Dana Desa (PMK 82/2026 Pasal 20: semua jalur dicatat di sini). */
+export const REK_ADD = '4.2.3';
+/** Penghasilan Tetap kepala desa dan perangkat desa (termasuk sekretaris desa), PMK 82/2026 Pasal 1 angka 20. */
+export const REK_SILTAP = ['5.1.1.01', '5.1.2.01'];
+/** Tahun anggaran pertama yang memakai PMK 82/2026 (Pasal 22). */
+export const TA_PMK_82 = 2027;
 /** Kode sumber dana Dana Desa. */
 export const SD_DANA_DESA = 'DDS';
 export const AKUN_SURPLUS = '3.1.2.01';

@@ -6,8 +6,7 @@ import { bulanDari, hariIni, padNo, sekarangISO, sum, uid } from './format';
 import {
   adalahDanaDesa, REK_PEMBIAYAAN, saldoPembiayaan, barisJurnalPenutup, cekPeriodeTerbuka, hitungNeraca, keyRinci, kelompokDariRek, komitmenSpp, nilaiRab,
   petaAnggaran, postingTerakhir, realisasiPerKey, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya, silpaPerSumberDana, sisaPagu,
-  totalAnggaran, rincianDariRkpPembiayaan, ringkasanRealisasi, type RingkasanRealisasi, validasiPerencanaan, validasiPosting,
-} from './keuangan';
+  totalAnggaran, rincianDariRkpPembiayaan, ringkasanRealisasi, type RingkasanRealisasi, validasiPerencanaan, validasiPosting, adalahAdd, JALUR_ADD, jalurAddWajib } from './keuangan';
 import { KOLEKSI_TA, P, taCol, taDoc, type Ctx, type TaCol } from './paths';
 import { KD_SILPA, REK_SWADAYA, SD_DANA_DESA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
@@ -225,6 +224,14 @@ export async function simpanPenerimaan(s: Sesi, inp: Omit<Penerimaan, 'id' | 'no
   } else if (inp.tahap) {
     inp = { ...inp, tahap: undefined };
   }
+  if (adalahAdd(inp.kdRek)) {
+    // PMK 82/2026 Pasal 5: ADD masuk dari pusat (potongan DAU / sanksi) atau dari kabupaten.
+    if (inp.jalurAdd && !JALUR_ADD.includes(inp.jalurAdd)) throw new Error('Jalur penyaluran ADD tidak dikenal.');
+    if (!inp.jalurAdd && jalurAddWajib(s.ctx.ta)) throw new Error('Pilih jalur penyaluran ADD: pusat (potongan DAU bulanan), kabupaten/kota, atau pusat (potongan sanksi). Wajib mulai TA 2027 (PMK 82/2026).');
+    if (inp.sumberDana !== 'ADD') throw new Error('Penerimaan Alokasi Dana Desa harus bersumber dana ADD.');
+  } else if (inp.jalurAdd) {
+    inp = { ...inp, jalurAdd: undefined };
+  }
   const awalRek = (pre: string) => inp.kdRek === pre || inp.kdRek.startsWith(`${pre}.`);
   if (awalRek(REK_PEMBIAYAAN.cairCadangan) || awalRek(REK_PEMBIAYAAN.jualKekayaan)) {
     const led = (await list<Ledger>(s, 'ledger')).filter((l) => !inp.id || l.refId !== inp.id);
@@ -247,7 +254,7 @@ export async function simpanPenerimaan(s: Sesi, inp: Omit<Penerimaan, 'id' | 'no
     id: `${id}_0`, tgl: inp.tgl, bulan: bulanDari(inp.tgl), noBukti, uraian: inp.uraian,
     jenis: silpa ? 'SILPA' : kel === 'PENDAPATAN' ? 'PENDAPATAN' : 'PEMBIAYAAN_TERIMA',
     kas: silpa || nonKas ? null : inp.kas, masuk: inp.nilai, keluar: 0, kdRek: inp.kdRek, sumberDana: inp.sumberDana,
-    refType: 'penerimaan', refId: id, realisasi: inp.nilai,
+    refType: 'penerimaan', refId: id, realisasi: inp.nilai, jalurAdd: inp.jalurAdd,
   };
   const ops: WriteOp[] = [];
   for (const lid of lama?._ledger ?? []) ops.push({ type: 'delete', path: taDoc(s.ctx, 'ledger', lid) });

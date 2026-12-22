@@ -26,6 +26,7 @@ import HakMenu from './pages/file/HakMenu';
 import Users from './pages/file/Users';
 import LaporanPage from './pages/laporan/Laporan';
 import Konfigurasi from './pages/parameter/Konfigurasi';
+import PaguAdd from './pages/parameter/PaguAdd';
 import Perangkat from './pages/parameter/Perangkat';
 import Referensi from './pages/parameter/Referensi';
 import Wilayah from './pages/parameter/Wilayah';
@@ -67,6 +68,7 @@ function Shell() {
         <Route path="/parameter/referensi" element={<Referensi />} />
         <Route path="/parameter/perangkat" element={<Perangkat />} />
         <Route path="/parameter/konfigurasi" element={<Konfigurasi />} />
+        <Route path="/parameter/pagu-add" element={<PaguAdd />} />
         <Route path="/data-umum" element={<DataUmum />} />
         <Route path="/perencanaan/rpjm" element={<Rpjm />} />
         <Route path="/perencanaan/pagu" element={<PaguIndikatif />} />

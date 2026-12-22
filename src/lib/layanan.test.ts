@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { terbilang } from './format';
 import {
   cekRabRak, sppSebelum, nomorUrutSpp, hitungNeraca, jurnalDariLedger, validasiPosting, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
-  gabungRingkasan, persen, ringkasanPadaTanggal, realisasiDdPerTahap, ringkasanRealisasi, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
+  gabungRingkasan, persen, ringkasanPadaTanggal, realisasiAddPerBulan, peringatanAdd, peringatanSppAdd, kebutuhanSiltap, kategoriSiltap, realisasiDdPerTahap, ringkasanRealisasi, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
 } from './keuangan';
 import * as L from './layanan';
 import { P, taCol, type Ctx } from './paths';
@@ -572,5 +572,81 @@ describe('Rekap desa per tanggal (F-26, 2.0.9.1)', () => {
     // Transaksi setelah tanggal tidak terhitung.
     const akhir = ringkasanPadaTanggal(postings, led, await awal(), TA, `${TA}-12-31`);
     expect(akhir.kelompok.BELANJA.r).toBeGreaterThanOrEqual(r.kelompok.BELANJA.r);
+  });
+});
+
+describe('Alokasi Dana Desa per jalur (R6, PMK 82/2026)', () => {
+  it('mulai TA 2027 penerimaan ADD wajib memilih jalur; jalur tersimpan di ledger dan ringkasan', async () => {
+    const c27: Ctx = { ...ctx, ta: 2027 };
+    const s27 = { ...s, ctx: c27 };
+    await isiContohApbdes(store, c27, 'penguji', { posting: true, transaksi: true });
+    const dasar = { tgl: '2027-02-15', kdRek: '4.2.3.01', sumberDana: 'ADD', uraian: 'ADD Februari', nilai: 10_000_000, kas: 'BANK' as const };
+    await expect(L.simpanPenerimaan(s27, dasar)).rejects.toThrow(/jalur penyaluran ADD/);
+    await expect(L.simpanPenerimaan(s27, { ...dasar, jalurAdd: 'LAIN' as never })).rejects.toThrow(/tidak dikenal/);
+    await L.simpanPenerimaan(s27, { ...dasar, jalurAdd: 'PUSAT_SANKSI' });
+    // Jalur pada rekening non-ADD dibuang.
+    await L.simpanPenerimaan(s27, { tgl: '2027-02-16', kdRek: '4.1.1.01', sumberDana: 'PAD', uraian: 'Sewa', nilai: 1_000, kas: 'BANK', jalurAdd: 'KABUPATEN' }).catch(() => undefined);
+    const led = await store.list<Ledger>(taCol(c27, 'ledger'));
+    const add = led.filter((l) => l.kdRek === '4.2.3.01');
+    expect(add.map((l) => l.jalurAdd).sort()).toEqual(['KABUPATEN', 'PUSAT_DAU', 'PUSAT_SANKSI']);
+    expect(led.filter((l) => l.kdRek !== '4.2.3.01' && l.jalurAdd)).toHaveLength(0);
+    const post = postingTerakhir(await store.list<Posting>(taCol(c27, 'posting')))!;
+    const r = ringkasanRealisasi(post.rincian, led, null, 2027);
+    expect(r.add).toEqual({ PUSAT_DAU: 40_000_000, KABUPATEN: 60_000_000, PUSAT_SANKSI: 10_000_000 });
+    expect(gabungRingkasan([r, r]).add?.PUSAT_SANKSI).toBe(20_000_000);
+  });
+
+  it('TA sebelum 2027: jalur opsional, dianggap dari kabupaten', async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: true });
+    await L.simpanPenerimaan(s, { tgl: `${TA}-02-15`, kdRek: '4.2.3.01', sumberDana: 'ADD', uraian: 'ADD', nilai: 5_000_000, kas: 'BANK' });
+    const rows = realisasiAddPerBulan(await ledger());
+    expect(rows[1].terima.KABUPATEN).toBe(5_000_000);
+    await expect(L.simpanPenerimaan(s, { tgl: `${TA}-02-16`, kdRek: '4.2.3.01', sumberDana: 'DDS', uraian: 'x', nilai: 1, kas: 'BANK' })).rejects.toThrow(/sumber dana/);
+  });
+
+  it('laporan prioritas siltap, kelebihan salur, dan peringatan SPP (F-28, F-29)', async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: true, transaksi: true });
+    const led = await ledger();
+    const post = postingTerakhir(await store.list<Posting>(taCol(ctx, 'posting')))!;
+    const rows = realisasiAddPerBulan(led);
+    const siltapJan = led.filter((l) => l.bulan === 1 && ['5.1.1.01', '5.1.2.01'].includes(l.kdRek ?? '')).reduce((t, l) => t + (l.realisasi ?? 0), 0);
+    expect(rows[0].terima.PUSAT_DAU).toBe(40_000_000);
+    expect(rows[0].siltap).toBe(siltapJan);
+    expect(rows[11].sisaPusatKumulatif).toBe(40_000_000 - rows.reduce((t, r) => t + r.siltap, 0));
+    // Tanpa kelebihan: tidak ada peringatan.
+    expect(peringatanAdd({ rincian: post.rincian, ledger: led })).toEqual([]);
+    // Pagu Perbup berbeda dan kiriman pusat melebihi bagian pusat.
+    const w = peringatanAdd({ rincian: post.rincian, ledger: led, pagu: { desaId: 'desa01', pagu: 450_000_000, paguPusat: 30_000_000 } });
+    expect(w.join('\n')).toMatch(/berbeda dengan pagu ADD/);
+    expect(w.join('\n')).toMatch(/Pasal 5 ayat 7/);
+    // ADD diterima melebihi anggaran.
+    const lebih = [...led, { ...led.find((l) => l.kdRek === '4.2.3.01')!, id: 'x', realisasi: 350_000_000, masuk: 350_000_000 }];
+    expect(peringatanAdd({ rincian: post.rincian, ledger: lebih }).join()).toMatch(/melebihi anggaran/);
+    // Siltap dari sumber selain ADD.
+    const salah = post.rincian.map((r) => (r.kdRek === '5.1.1.01' ? { ...r, sumberDana: 'PAD' } : r));
+    expect(peringatanAdd({ rincian: salah }).join()).toMatch(/Pasal 1 angka 20/);
+    // SPP ADD non-siltap di bulan Juni, siltap belum dibayar sesuai RAK, ADD pusat sudah masuk.
+    const spp = { rincian: [{ kdRek: '5.2.1.01', sumberDana: 'ADD', nilai: 1_000_000 }], tgl: `${TA}-06-10`, anggaran: post.rincian, ledger: led };
+    expect(peringatanSppAdd(spp)).toMatch(/Pasal 6 ayat 2/);
+    expect(peringatanSppAdd({ ...spp, rincian: [{ kdRek: '5.1.1.01', sumberDana: 'ADD', nilai: 1 }] })).toBeNull();
+    expect(peringatanSppAdd({ ...spp, rincian: [{ kdRek: '5.2.1.01', sumberDana: 'PAD', nilai: 1 }] })).toBeNull();
+  });
+
+  it('rekap kebutuhan Penghasilan Tetap per kategori (F-31)', () => {
+    expect(kategoriSiltap('Kepala Desa')).toBe('KEPALA_DESA');
+    expect(kategoriSiltap('Sekretaris Desa')).toBe('SEKRETARIS_DESA');
+    expect(kategoriSiltap('Kepala Dusun I')).toBe('PERANGKAT');
+    expect(kategoriSiltap('Ketua BPD')).toBeNull();
+    const k = kebutuhanSiltap([
+      { id: '1', nama: 'A', jabatan: 'Kepala Desa', siltap: 3_000_000 },
+      { id: '2', nama: 'B', jabatan: 'Sekretaris Desa', siltap: 2_500_000 },
+      { id: '3', nama: 'C', jabatan: 'Kaur Umum', siltap: 2_000_000 },
+      { id: '4', nama: 'D', jabatan: 'Kasi Pelayanan' },
+      { id: '5', nama: 'E', jabatan: 'Ketua BPD', siltap: 1_000_000 },
+    ]);
+    expect(k.jumlah).toBe(4);
+    expect(k.bulan).toBe(7_500_000);
+    expect(k.tahun).toBe(90_000_000);
+    expect(k.baris.find((b) => b.kategori === 'PERANGKAT')).toMatchObject({ jumlah: 2, tanpaSiltap: 1 });
   });
 });

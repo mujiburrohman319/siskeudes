@@ -170,7 +170,7 @@ export interface KonfigurasiKab {
   kontrolRkp?: boolean;
   /** Kode Objek Pajak Coretax per jenis PPh, dipakai saat membuat XML bukti potong. */
   kodeObjekPajak?: Partial<Record<'PPH21' | 'PPH22' | 'PPH23' | 'PPH4_2', string>>;
-  /** Dasar hukum "Mengingat" pada batang tubuh Perdes/Perkades APBDes, satu per baris. */
+  /** Dasar hukum "Mengingat" pada batang tubuh Perdes/Perkades APBDes, satu per baris. Kosong = daftar bawaan menurut tanggal peraturan. */
   dasarHukumPerdes?: string[];
   /** Pagu ADD per desa (PMK 82/2026), diisi admin kabupaten. */
   paguAdd?: PaguAddDesa[];

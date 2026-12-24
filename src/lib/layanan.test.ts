@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { terbilang } from './format';
 import {
-  cekRabRak, sppSebelum, nomorUrutSpp, hitungNeraca, jurnalDariLedger, validasiPosting, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
+  batasBelanja7030, cekRabRak, sppSebelum, nomorUrutSpp, hitungNeraca, jurnalDariLedger, validasiPosting, lraPerRek, neracaAwal, postingTerakhir, saldoKas, saldoPajak, saldoPanjar, saldoSwadaya,
   gabungRingkasan, persen, ringkasanPadaTanggal, realisasiAddPerBulan, peringatanAdd, peringatanSppAdd, kebutuhanSiltap, kategoriSiltap, realisasiDdPerTahap, ringkasanRealisasi, rkpPerSumberDana, saldoPembiayaan, rincianDariRkpPembiayaan, validasiPerencanaan, silpaPerSumberDana, surplusKekayaan, totalAnggaran,
 } from './keuangan';
 import * as L from './layanan';
-import { P, taCol, type Ctx } from './paths';
+import { KOLEKSI_TA, P, taCol, type Ctx } from './paths';
 import { DEMO_PEMDA, isiContohApbdes, seedDemo } from './seed';
 import { createLocalStore } from './store/local';
 import type { DataStore } from './store/types';
@@ -648,5 +648,34 @@ describe('Alokasi Dana Desa per jalur (R6, PMK 82/2026)', () => {
     expect(k.bulan).toBe(7_500_000);
     expect(k.tahun).toBe(90_000_000);
     expect(k.baris.find((b) => b.kategori === 'PERANGKAT')).toMatchObject({ jumlah: 2, tanpaSiltap: 1 });
+  });
+});
+
+describe('Pulihkan backup', () => {
+  it('data desa lengkap (termasuk kegiatan ber-ID kode bertitik) kembali utuh di desa lain', async () => {
+    await isiContohApbdes(store, ctx, 'penguji', { posting: true, transaksi: true });
+    await L.tutupKasBulanan(s, 1);
+    const file: Record<string, { id: string }[]> = {};
+    for (const c of KOLEKSI_TA) file[c] = await store.list(taCol(ctx, c));
+    const ctx3 = { ...ctx, desaId: 'desa03' };
+    await L.pulihkanBackup({ ...s, ctx: ctx3 }, JSON.parse(JSON.stringify(file)));
+    expect(file.kegiatan.some((k) => k.id === '1.1.01')).toBe(true);
+    for (const c of KOLEKSI_TA.filter((x) => x !== 'audit')) expect(await store.list(taCol(ctx3, c)), c).toEqual(file[c]);
+  });
+
+  it('tetap menolak ID yang bisa keluar dari jalur dokumen', async () => {
+    for (const id of ['.', '..', '../x', 'a/b', '']) {
+      await expect(L.pulihkanBackup(s, { kegiatan: [{ id }] }), id).rejects.toThrow(/ID dokumen tidak valid/);
+    }
+  });
+});
+
+describe('Batas belanja 70:30 (PP 16/2026 Pasal 121)', () => {
+  const b = (kdKeg: string, kdRek: string, nilai: number) => ({ kelompok: 'BELANJA' as const, kdKeg, kdRek, nilai });
+  it('menghitung belanja pegawai dan operasional BPD; tepat 30% masih sesuai', () => {
+    const r = [b('1.1.01', '5.1.1.01', 200), b('1.1.06', '5.2.1.06', 100), b('2.3.10', '5.3.5.02', 700), { kelompok: 'PENDAPATAN' as const, kdRek: '4.2.1.01', nilai: 5000 }];
+    expect(batasBelanja7030(r)).toMatchObject({ total: 1000, aparatur: 300, lainnya: 700, lebih: false });
+    expect(batasBelanja7030([...r, b('1.1.05', '5.1.4.01', 1)]).lebih).toBe(true);
+    expect(batasBelanja7030([])).toMatchObject({ persen: 0, lebih: false });
   });
 });

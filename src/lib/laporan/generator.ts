@@ -2,9 +2,9 @@
 import { BULAN, hariIni, padNo, rp, sum, terbilang, tglID, tglPanjang } from '../format';
 import {
   adalahAdd, adalahSiltap, JALUR_ADD_LABEL, kategoriSiltap, kebutuhanSiltap, KATEGORI_SILTAP_LABEL, peringatanAdd, realisasiAddPerBulan, type BarisAddBulan,
-  cekRabRak, cmpKode, hitungNeraca, jurnalDariLedger, nomorUrutSpp, postingPada, sppSebelum, realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, keyRinci, neracaAwal, pasanganPerubahan, realisasiPerKey, surplusKekayaan, totalAnggaran,
+  cekRabRak, cmpKode, hitungNeraca, jurnalDariLedger, nomorUrutSpp, postingPada, sppSebelum, realisasiDdPerTahap, rkpPerSumberDana, saldoPembiayaan, keyRinci, neracaAwal, pasanganPerubahan, realisasiPerKey, surplusKekayaan, totalAnggaran, kelompokDariRek, saldoKas, saldoPajak,
 } from '../keuangan';
-import { DASAR_HUKUM_PERDES, PAJAK_LABEL, REF_SUMBER_DANA } from '../referensi';
+import { dasarHukumPerdes, PAJAK_LABEL, REF_SUMBER_DANA } from '../referensi';
 import type { BuktiPengeluaran, JenisKas, JurnalBaris, Ledger, Neraca, Posting, SnapshotRincian, Spp } from '../types';
 import type { DataLap } from './data';
 import type { BarisLap, Blok, DefLaporan, Kolom, Laporan, Ttd } from './model';
@@ -49,6 +49,7 @@ export const DAFTAR_LAPORAN: DefLaporan[] = [
   { kode: 'neracaSaldo', nama: 'Neraca Saldo', grup: 'Pembukuan', param: ['bulan'] },
   { kode: 'neraca', nama: 'Laporan Kekayaan Milik Desa (Neraca)', grup: 'Pembukuan', param: ['bulan'] },
   { kode: 'lra', nama: 'Laporan Realisasi Pelaksanaan APBDes', grup: 'Pertanggungjawaban', param: ['semester'] },
+  { kode: 'lraBulanan', nama: 'Laporan Bulanan Pelaksanaan APBDes', grup: 'Pertanggungjawaban', param: ['bulan'] },
   { kode: 'lraSumberDana', nama: 'Laporan Realisasi per Sumber Dana', grup: 'Pertanggungjawaban', param: ['semester'] },
   { kode: 'lpj', nama: 'LPJ Realisasi Pelaksanaan APBDes (Tahunan)', grup: 'Pertanggungjawaban' },
   { kode: 'pembiayaan', nama: 'Laporan Realisasi Pembiayaan (Dana Cadangan & Penyertaan Modal)', grup: 'Pertanggungjawaban' },
@@ -315,7 +316,7 @@ function peraturan(d: DataLap, kode: string, jenis: 'PERDES' | 'PERKADES', perub
     ? `${perubahan ? 'PERUBAHAN ' : ''}ANGGARAN PENDAPATAN DAN BELANJA DESA TAHUN ANGGARAN ${ta}`
     : `PENJABARAN ${perubahan ? 'PERUBAHAN ' : ''}ANGGARAN PENDAPATAN DAN BELANJA DESA TAHUN ANGGARAN ${ta}`;
   const wilayah = `Desa ${d.desa.nama}${d.kec ? ` Kecamatan ${d.kec.nama}` : ''}${d.pemda ? ` ${d.pemda.nama}` : ''}`;
-  const dasar = d.konfig.dasarHukumPerdes?.length ? d.konfig.dasarHukumPerdes : DASAR_HUKUM_PERDES;
+  const dasar = dasarHukumPerdes(d.konfig.dasarHukumPerdes, tgl || pst.tgl);
   const t = totalAnggaran(pst.rincian);
   const ts = pp ? totalAnggaran(pp.semula.rincian) : null;
   const P = (teks: string): Blok => ({ jenis: 'teks', teks, rata: 'tengah', tebal: true });
@@ -786,6 +787,41 @@ export function buatLaporan(kode: string, d: DataLap, p: ParamLap = {}): Laporan
         { jenis: 'tabel', kolom: [T('Kode', 55), T('Uraian', '*'), U('Anggaran', 90), U('Realisasi', 90), U('Lebih/(Kurang)', 90)], baris },
         ttdKades(d),
       ], { orientasi: kode === 'lpj' ? 'portrait' : 'portrait' });
+    }
+    case 'lraBulanan': {
+      // PP 16/2026 Pasal 124: laporan pelaksanaan APB Desa tiap bulan. Anggaran = posting yang berlaku pada akhir bulan itu.
+      butuhPosting();
+      const batas = akhirBulan(ta, bulan);
+      const pst = postingPada(d.postings, batas);
+      if (!pst) throw new Error(`Belum ada APBDes yang diposting sampai ${tglPanjang(batas)}.`);
+      const kini = realisasiPerKey(d.ledger, bulan);
+      const lalu = bulan > 1 ? realisasiPerKey(d.ledger, bulan - 1) : new Map<string, number>();
+      // Realisasi pada rekening di luar posting bulan itu (mis. baru dianggarkan di perubahan) tetap ditampilkan, anggaran 0.
+      const ada = new Set(pst.rincian.map((r) => keyRinci(r.kdKeg, r.kdRek, r.sumberDana)));
+      const tambahan = new Map<string, SnapshotRincian>();
+      for (const l of d.ledger) {
+        if (!l.realisasi || !l.kdRek || l.bulan > bulan) continue;
+        const k = keyRinci(l.kdKeg, l.kdRek, l.sumberDana ?? '');
+        if (!ada.has(k)) tambahan.set(k, { id: k, kelompok: kelompokDariRek(l.kdRek), kdKeg: l.kdKeg, kdRek: l.kdRek, sumberDana: l.sumberDana ?? '', nilai: 0, rak: [] });
+      }
+      const rows = [...pst.rincian, ...tambahan.values()];
+      const awalBln = strukturApbdes(d, rows, lalu, true);
+      const baris = strukturApbdes(d, rows, kini, true).map((b, i): BarisLap => {
+        if (b.sel.length < 4) return b;
+        const [kd, nm, a, r] = b.sel as [string, string, number, number];
+        const s = awalBln[i].sel[3] as number;
+        return { ...b, sel: [kd, nm, a, s, r - s, r, r - a, pct(r, a)] };
+      });
+      const kas = saldoKas(d.ledger, d.saldoAwal, batas);
+      const pajak = (d.saldoAwal?.utangPajak ?? 0) + sum(Object.values(saldoPajak(d.ledger.filter((l) => l.tgl <= batas))), (x) => x);
+      const tutup = d.penutupan.some((x) => x.bulan === bulan);
+      const rpt = (v: number) => `Rp ${v.toLocaleString('id-ID')}`;
+      return lap(d, kode, ['LAPORAN PELAKSANAAN APBDes', `Bulan ${nmBulan(bulan)} Tahun Anggaran ${ta}`], [
+        { jenis: 'tabel', kolom: [T('Kode', 50), T('Uraian', '*'), U('Anggaran', 75), U('Realisasi s.d. bulan lalu', 75), U('Realisasi bulan ini', 75), U('Realisasi s.d. bulan ini', 75), U('Lebih/(Kurang)', 75), T('%', 42, 'kanan')], baris },
+        { jenis: 'kv', pasangan: [['Saldo kas di bank', rpt(kas.BANK)], ['Saldo kas tunai', rpt(kas.TUNAI)], ['Pajak belum disetor', rpt(pajak)], ['Penutupan kas', tutup ? `Kas ${nmBulan(bulan)} sudah ditutup` : `Kas ${nmBulan(bulan)} belum ditutup (angka masih dapat berubah)`]] },
+        { jenis: 'teks', teks: 'Disampaikan kepada Bupati/Wali Kota melalui camat paling lambat tanggal 20 bulan berikutnya (PP 16/2026 Pasal 124). Susunan kolom mengikuti LRA; sesuaikan bila Kemendagri menetapkan format.', miring: true, ukuran: 8 },
+        ttdKades(d),
+      ], { orientasi: 'landscape', draft: !tutup, namaFile: `${kode}_${d.desa.kode}_${ta}_${String(bulan).padStart(2, '0')}` });
     }
     case 'lraSumberDana': {
       const pst = butuhPosting();

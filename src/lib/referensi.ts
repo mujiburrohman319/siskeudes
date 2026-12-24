@@ -297,14 +297,18 @@ export const TA_PMK_82 = 2027;
 export const SD_DANA_DESA = 'DDS';
 export const AKUN_SURPLUS = '3.1.2.01';
 
+/** Operasional BPD: ikut batas 30% belanja (PP 16/2026 Pasal 121 ayat 1 huruf b). */
+export const KEG_OPERASIONAL_BPD = '1.1.06';
+
 /** Kegiatan yang wajib dianggarkan sebelum posting (dapat diubah di Konfigurasi). */
 export const KEGIATAN_WAJIB_DEFAULT = ['1.1.01', '1.1.02', '1.1.05'];
 
-/**
- * Dasar hukum "Mengingat" bawaan untuk Perdes/Perkades APBDes. Admin Kabupaten menyesuaikan di
- * Parameter › Setting Konfigurasi (terutama Perda/Perbup setempat).
- */
-export const DASAR_HUKUM_PERDES = [
+/** PP 16/2026 berlaku dan mencabut PP 43/2014 pada tanggal ini (Pasal 187–188). */
+export const TGL_PP_16_2026 = '2026-03-27';
+const PP_16_2026 = 'Peraturan Pemerintah Nomor 16 Tahun 2026 tentang Peraturan Pelaksanaan Undang-Undang Nomor 6 Tahun 2014 tentang Desa';
+
+/** Daftar "Mengingat" bawaan untuk Perdes/Perkades yang ditetapkan sebelum PP 16/2026 berlaku. */
+export const DASAR_HUKUM_PERDES_LAMA = [
   'Undang-Undang Nomor 6 Tahun 2014 tentang Desa sebagaimana telah diubah terakhir dengan Undang-Undang Nomor 3 Tahun 2024',
   'Peraturan Pemerintah Nomor 43 Tahun 2014 tentang Peraturan Pelaksanaan Undang-Undang Nomor 6 Tahun 2014 tentang Desa sebagaimana telah diubah terakhir dengan Peraturan Pemerintah Nomor 11 Tahun 2019',
   'Peraturan Pemerintah Nomor 60 Tahun 2014 tentang Dana Desa yang Bersumber dari Anggaran Pendapatan dan Belanja Negara sebagaimana telah diubah terakhir dengan Peraturan Pemerintah Nomor 8 Tahun 2016',
@@ -312,3 +316,17 @@ export const DASAR_HUKUM_PERDES = [
   'Peraturan Menteri Dalam Negeri Nomor 20 Tahun 2018 tentang Pengelolaan Keuangan Desa',
   'Peraturan Bupati/Wali Kota tentang Pengelolaan Keuangan Desa (sesuaikan nomor dan tahun)',
 ];
+
+/** Daftar "Mengingat" bawaan sejak PP 16/2026 berlaku. */
+export const DASAR_HUKUM_PERDES = DASAR_HUKUM_PERDES_LAMA.map((x) => (x.startsWith('Peraturan Pemerintah Nomor 43 Tahun 2014') ? PP_16_2026 : x));
+
+/** Daftar dari kabupaten bila sudah disesuaikan. Salinan daftar bawaan lama yang tersimpan di konfigurasi dianggap belum disesuaikan. */
+export function dasarHukumKhusus(daftar: string[] | undefined): string[] | null {
+  if (!daftar?.length || daftar.join('\n') === DASAR_HUKUM_PERDES_LAMA.join('\n')) return null;
+  return daftar;
+}
+
+/** Dasar hukum yang dicetak: daftar kabupaten, atau daftar bawaan menurut tanggal penetapan peraturan. */
+export function dasarHukumPerdes(daftar: string[] | undefined, tgl: string): string[] {
+  return dasarHukumKhusus(daftar) ?? (tgl < TGL_PP_16_2026 ? DASAR_HUKUM_PERDES_LAMA : DASAR_HUKUM_PERDES);
+}

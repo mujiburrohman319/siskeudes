@@ -677,7 +677,8 @@ export async function hapusJurnal(s: Sesi, id: string) {
 
 // ===================== BACKUP =====================
 
-const ID_AMAN = /^[A-Za-z0-9_-]{1,120}$/;
+// Titik diizinkan karena ID kegiatan = kodenya (mis. 1.1.01); ".", "..", dan "/" tetap ditolak (jalur dokumen).
+const ID_AMAN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,120}$/;
 
 /** Pulihkan file backup JSON ke desa-tahun aktif. Hanya koleksi desa-tahun yang dikenal; dokumen ber-ID sama ditimpa. */
 export async function pulihkanBackup(s: Sesi, data: Record<string, { id: string }[]>) {

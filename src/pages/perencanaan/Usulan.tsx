@@ -13,6 +13,9 @@ import type { AsalUsulan, StatusUsulan, UsulanRkp } from '../../lib/types';
 const ASAL: Record<AsalUsulan, string> = { MUSDUS: 'Musyawarah Dusun', MUSDES: 'Musyawarah Desa', RPJM: 'RPJM Desa', LAINNYA: 'Lainnya' };
 const WARNA: Record<StatusUsulan, string> = { USULAN: 'blue', DITERIMA: 'green', DITOLAK: 'red' };
 
+/** Usulan yang tersimpan sebelum status bawaan ikut dicatat dianggap masih berupa usulan. */
+const statusUsulan = (u: UsulanRkp): StatusUsulan => u.status ?? 'USULAN';
+
 export default function UsulanPage() {
   const { ctx, ta, kegiatanMap, hak, readOnly } = useApp();
   const aksi = useAksi();
@@ -48,9 +51,9 @@ export default function UsulanPage() {
         summary={(rows) => <tr><td colSpan={5} style={{ textAlign: 'right', fontWeight: 600, padding: 8 }}>Jumlah usulan</td><td style={{ textAlign: 'right', padding: 8 }}><Uang v={sum(rows, (r) => r.biaya)} tebal /></td><td colSpan={4} /></tr>}
         rowActions={(u) => !ro && (
           <Space size={4}>
-            {u.status === 'USULAN' && <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => terima(u)}>Ke RKP</Button>}
-            {u.status === 'USULAN' && <Button size="small" danger icon={<CloseOutlined />} onClick={() => { setAlasan(''); setTolak(u); }} />}
-            {u.status !== 'USULAN' && <Button size="small" onClick={() => batal(u)}>Kembalikan</Button>}
+            {statusUsulan(u) === 'USULAN' && <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => terima(u)}>Ke RKP</Button>}
+            {statusUsulan(u) === 'USULAN' && <Button size="small" danger icon={<CloseOutlined />} onClick={() => { setAlasan(''); setTolak(u); }} />}
+            {statusUsulan(u) !== 'USULAN' && <Button size="small" onClick={() => batal(u)}>Kembalikan</Button>}
           </Space>
         )}
         fields={[
@@ -61,7 +64,7 @@ export default function UsulanPage() {
           { name: 'uraian', label: 'Uraian usulan', required: true },
           { name: 'biaya', label: 'Perkiraan biaya', type: 'money', required: true },
           { name: 'sumberDana', label: 'Sumber dana', input: <SumberDanaSelect />, width: 90 },
-          { name: 'status', label: 'Status', form: false, width: 100, render: (v, r) => <Tag color={WARNA[v as StatusUsulan]} title={r.alasan}>{v as string}</Tag> },
+          { name: 'status', label: 'Status', form: false, width: 100, render: (_, r) => <Tag color={WARNA[statusUsulan(r)]} title={r.alasan}>{statusUsulan(r)}</Tag> },
           { name: 'lokasi', label: 'Lokasi', table: false },
           { name: 'volume', label: 'Volume', table: false },
           { name: 'sasaran', label: 'Sasaran/penerima manfaat', table: false },

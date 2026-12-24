@@ -32,7 +32,7 @@ export default function Kegiatan() {
         type: 'set' as const, path: taDoc(ctx, 'kegiatan', r.kdKeg!),
         data: { kdKeg: r.kdKeg, nama: kegiatanMap.get(r.kdKeg!) ?? r.uraian, pelaksana: r.pelaksana, lokasi: r.lokasi, keluaran: r.volume },
       })));
-      return baru.length;
+      return new Set(baru.map((r) => r.kdKeg)).size; // beberapa baris RKP dapat memakai kegiatan yang sama
     });
     if (n !== undefined) message.info(`${n} kegiatan ditarik dari RKPDes.`);
   };

@@ -29,6 +29,8 @@ export function BuktiEditor(p: {
   const buka = (b: BuktiPengeluaran | null) => {
     const v = b ?? { id: uid('b'), noBukti: '', tgl: p.tglDefault, penerima: '', uraian: '', kdRek: p.pilihan[0]?.kdRek ?? '', sumberDana: p.pilihan[0]?.sumberDana ?? '', nilai: 0, pajak: [] };
     setEdit(v);
+    // Kosongkan dulu: NPWP, bank, dan lampiran bukti sebelumnya tidak boleh terbawa ke bukti ini.
+    form.resetFields();
     form.setFieldsValue({ ...v, rek: `${v.kdRek}|${v.sumberDana}` });
   };
 

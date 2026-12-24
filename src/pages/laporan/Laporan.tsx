@@ -57,7 +57,7 @@ function Pratinjau({ l }: { l: Laporan }) {
 }
 
 export default function LaporanPage() {
-  const { ctx, desa, konfig, hak, kegiatanMap } = useApp();
+  const { ctx, desa, konfig, hak, kegiatanMap, akun } = useApp();
   const aksi = useAksi();
   const [kode, setKode] = useState('lra');
   const [param, setParam] = useState<ParamLap>({ bulan: new Date().getMonth() + 1, semester: 1 });
@@ -111,6 +111,7 @@ export default function LaporanPage() {
             {def.param?.includes('bulan') && <Form.Item label="s.d. bulan"><Select style={{ width: 140 }} value={param.bulan} onChange={(v) => setParam({ ...param, bulan: v })} options={BULAN.map((b, i) => ({ value: i + 1, label: b }))} /></Form.Item>}
             {def.param?.includes('semester') && <Form.Item label="Periode"><Select style={{ width: 200 }} value={param.semester} onChange={(v) => setParam({ ...param, semester: v })} options={[{ value: 1, label: 'Semester I (Jan–Jun)' }, { value: 2, label: 'Sampai Desember' }]} /></Form.Item>}
             {def.param?.includes('kegiatan') && <Form.Item label="Kegiatan"><Select allowClear style={{ width: 360 }} placeholder={kode === 'bukuKegiatan' ? 'Pilih kegiatan' : 'Semua kegiatan'} value={param.kdKeg} onChange={(v) => setParam({ ...param, kdKeg: v })} options={kegiatan.map((k) => ({ value: k.kdKeg, label: `${k.kdKeg} ${k.nama ?? kegiatanMap.get(k.kdKeg)}` }))} showSearch optionFilterProp="label" /></Form.Item>}
+            {def.param?.includes('akun') && <Form.Item label="Rekening"><Select allowClear style={{ width: 360 }} placeholder="Semua rekening" value={param.akun} onChange={(v) => setParam({ ...param, akun: v })} options={akun.filter((a) => a.level === 'OBJEK').map((a) => ({ value: a.kode, label: `${a.kode} ${a.nama}` }))} showSearch optionFilterProp="label" /></Form.Item>}
             {def.param?.includes('spp') && <Form.Item label="SPP"><Select style={{ width: 360 }} value={param.sppId} onChange={(v) => setParam({ ...param, sppId: v })} options={[...spp].sort((a, b) => b.noSpp.localeCompare(a.noSpp)).map((s) => ({ value: s.id, label: `${s.noSpp} — ${s.uraian}` }))} showSearch optionFilterProp="label" /></Form.Item>}
           </Form>
           {busy ? <Spin /> : lap && lap.kode === kode ? <Pratinjau l={lap} /> : <Empty description="Klik Pratinjau untuk menampilkan laporan" />}

@@ -3,7 +3,7 @@
 import { bagiRata } from './keuangan';
 import * as L from './aksi';
 import { desaCol, P, taDoc, type Ctx } from './paths';
-import { DASAR_HUKUM_PERDES, KEGIATAN_WAJIB_DEFAULT, REF_AKUN, REF_KEGIATAN, REF_SUMBER_DANA } from './referensi';
+import { KEGIATAN_WAJIB_DEFAULT, REF_AKUN, REF_KEGIATAN, REF_SUMBER_DANA } from './referensi';
 import type { DataStore, WriteOp } from './store/types';
 import type { KelompokAnggaran, KonfigurasiKab, RabItem, Role } from './types';
 
@@ -19,7 +19,7 @@ export async function seedReferensi(store: DataStore, pemdaId: string) {
 }
 
 export function konfigurasiDefault(): KonfigurasiKab {
-  return { kontrolRAK: true, kertas: 'A4', kegiatanWajib: KEGIATAN_WAJIB_DEFAULT, wajibLampiran: false, dasarHukumPerdes: DASAR_HUKUM_PERDES, hakMenu: {} };
+  return { kontrolRAK: true, kertas: 'A4', kegiatanWajib: KEGIATAN_WAJIB_DEFAULT, wajibLampiran: false, hakMenu: {} };
 }
 
 /** Membuat pemda contoh + pengguna demo (hanya mode lokal). */

@@ -64,7 +64,7 @@ export default function UsersPage() {
           {
             title: '', render: (_, u) => !readOnly && (
               <Space size={4}>
-                <Button size="small" onClick={() => { setEdit(u); form.setFieldsValue({ ...u, aktif: u.aktif !== false }); setMode('ubah'); }}>Ubah</Button>
+                <Button size="small" onClick={() => { setEdit(u); form.resetFields(); form.setFieldsValue({ ...u, aktif: u.aktif !== false }); setMode('ubah'); }}>Ubah</Button>
                 <Button size="small" icon={<KeyOutlined />} onClick={() => aksi(() => store.auth.resetPassword(u.email), 'Reset kata sandi dikirim/diatur ke 123456 (mode lokal)')} />
               </Space>
             ),

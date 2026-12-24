@@ -8,6 +8,7 @@ import { hitungNeraca, neracaAwal, surplusKekayaan, totalAnggaran } from '../keu
 import type { Desa, RincianAnggaran, Spp } from '../types';
 import { DAFTAR_LAPORAN, buatLaporan, dasarHukumSpp, nomorPeraturan, pelaksanaKeg } from './generator';
 import type { DataLap } from './data';
+import { DASAR_HUKUM_PERDES_LAMA } from '../referensi';
 import { definisiPdf } from './pdf';
 
 // ambilData memakai store global; di sini kita susun DataLap memakai store lokal pengujian.
@@ -180,5 +181,52 @@ describe('laporan', () => {
     expect(l.blok.some((b) => b.jenis === 'halaman')).toBe(true);
     const pr = buatLaporan('perdesPerubahan', d);
     expect(pr.blok.some((b) => b.jenis === 'tabel' && b.kolom.some((k) => k.judul === 'Semula'))).toBe(true);
+  });
+});
+
+describe('PP 16/2026', () => {
+  type Tabel = { baris: { sel: (string | number | null)[] }[] };
+  const tabel = (d: DataLap, bulan: number) => (buatLaporan('lraBulanan', d, { bulan }).blok.find((b) => b.jenis === 'tabel') as Tabel).baris;
+  const baris = (d: DataLap, bulan: number, nama: string) => tabel(d, bulan).find((b) => b.sel[1] === nama)!.sel;
+
+  it('laporan bulanan: s.d. bulan lalu + bulan ini = s.d. bulan ini, dan bersambung antarbulan', async () => {
+    const d = await data();
+    // Januari: SPP Kades 4 jt; Februari: ATK 2,2 jt.
+    expect(baris(d, 1, 'JUMLAH BELANJA').slice(3, 6)).toEqual([0, 4_000_000, 4_000_000]);
+    expect(baris(d, 2, 'JUMLAH BELANJA').slice(3, 6)).toEqual([4_000_000, 2_200_000, 6_200_000]);
+    for (const b of tabel(d, 2)) if (b.sel.length > 2) expect((b.sel[3] as number) + (b.sel[4] as number)).toBe(b.sel[5]);
+    const lra = (buatLaporan('lra', d, { semester: 2 }).blok[0] as Tabel).baris.find((b) => b.sel[1] === 'JUMLAH BELANJA')!.sel;
+    expect(baris(d, 12, 'JUMLAH BELANJA')[5]).toBe(lra[3]);
+  });
+
+  it('laporan bulanan memakai anggaran yang berlaku pada bulan itu', async () => {
+    const d = await data();
+    const agustus = baris(d, 8, 'JUMLAH BELANJA')[2] as number;
+    expect(baris(d, 9, 'JUMLAH BELANJA')[2]).toBe(agustus + 5_000_000);
+  });
+
+  it('realisasi di luar posting bulan itu tetap tampil, dan DRAFT sampai kas ditutup', async () => {
+    const d = await data();
+    const l0 = d.ledger.find((l) => l.jenis === 'BELANJA')!;
+    d.ledger = [...d.ledger, { ...l0, id: 'x', kdRek: '5.2.4.01', keluar: 100, realisasi: 100 }];
+    expect(tabel(d, 1).find((b) => b.sel[0] === '5.2.4.01')!.sel.slice(2, 6)).toEqual([0, 0, 100, 100]);
+    expect(buatLaporan('lraBulanan', d, { bulan: 1 }).draft).toBe(true);
+    d.penutupan = [{ id: '01', bulan: 1, tgl: '', saldoBank: 0, saldoTunai: 0, oleh: 'x' }];
+    expect(buatLaporan('lraBulanan', d, { bulan: 1 }).draft).toBe(false);
+  });
+
+  it('dasar hukum Perdes mengikuti tanggal penetapan; daftar kabupaten diutamakan', async () => {
+    const d = await data();
+    const teks = (kode: string) => JSON.stringify(buatLaporan(kode, d).blok);
+    // Perdes awal 2 Januari 2026 → PP 43/2014; Perdes Perubahan 30 Agustus 2026 → PP 16/2026.
+    expect(teks('perdesApbdes')).toContain('Nomor 43 Tahun 2014');
+    expect(teks('perdesPerubahan')).toContain('Peraturan Pemerintah Nomor 16 Tahun 2026');
+    expect(teks('perdesPerubahan')).not.toContain('Nomor 43 Tahun 2014');
+    // Salinan daftar bawaan lama yang tersimpan di konfigurasi ikut diperbarui; daftar khusus dipakai apa adanya.
+    d.konfig = { ...d.konfig, dasarHukumPerdes: [...DASAR_HUKUM_PERDES_LAMA] };
+    expect(teks('perdesPerubahan')).toContain('Nomor 16 Tahun 2026');
+    d.konfig = { ...d.konfig, dasarHukumPerdes: ['Perbup Contoh Nomor 1'] };
+    expect(teks('perdesPerubahan')).toContain('Perbup Contoh Nomor 1');
+    expect(teks('perdesPerubahan')).not.toContain('Nomor 16 Tahun 2026');
   });
 });

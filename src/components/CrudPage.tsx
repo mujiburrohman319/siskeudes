@@ -1,7 +1,7 @@
 import { DeleteOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Typography } from 'antd';
+import { Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Typography, type FormInstance } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAksi, useApp } from '../context/App';
 import { tglID, uid } from '../lib/format';
 import { useCol } from '../lib/hooks';
@@ -45,6 +45,14 @@ interface Props<T extends { id: string }> {
   editable?: boolean;
 }
 
+/** Form dengan instance sendiri; `onSiap` menyerahkan instance itu ke halaman untuk disimpan. */
+function FormIsian(p: { awal: Record<string, unknown>; onSiap: (f: FormInstance) => void; children: ReactNode }) {
+  const [form] = Form.useForm();
+  const { onSiap } = p;
+  useEffect(() => { onSiap(form); }, [form, onSiap]);
+  return <Form form={form} layout="vertical" initialValues={p.awal}>{p.children}</Form>;
+}
+
 export function CrudPage<T extends { id: string }>(p: Props<T>) {
   const { hak } = useApp();
   const aksi = useAksi();
@@ -52,7 +60,7 @@ export function CrudPage<T extends { id: string }>(p: Props<T>) {
   const [editing, setEditing] = useState<T | null>(null);
   const [open, setOpen] = useState(false);
   const [cari, setCari] = useState('');
-  const [form] = Form.useForm();
+  const [form, setForm] = useState<FormInstance | null>(null);
   const ro = p.readOnly;
   const bisaTambah = !ro && hak(p.menuKey, 'tambah');
   const bisaUbah = !ro && p.editable !== false && hak(p.menuKey, 'ubah');
@@ -67,22 +75,27 @@ export function CrudPage<T extends { id: string }>(p: Props<T>) {
     return p.sort ? [...r].sort(p.sort) : r;
   }, [data, p.filter, p.sort, cari]);
 
-  // Nilai awal lewat initialValues: Form baru terpasang saat modal dibuka (destroyOnHidden), sehingga
-  // setFieldsValue sebelum terbuka akan hilang pada pembukaan pertama.
+  // Setiap pembukaan memakai instance form baru (key = nomor pembukaan). Bila satu instance dipakai
+  // bersama, baris yang dibuka saat modal sebelumnya masih menutup akan menampilkan, lalu menyimpan,
+  // isian baris sebelumnya.
+  const [bukaKe, setBukaKe] = useState(0);
   const [nilaiAwal, setNilaiAwal] = useState<Record<string, unknown>>({});
   const buka = (row: T | null) => {
     setEditing(row);
     setNilaiAwal((row ? (p.toForm ? p.toForm(row) : row) : p.defaults ?? {}) as Record<string, unknown>);
+    setBukaKe((n) => n + 1);
     setOpen(true);
   };
 
   const simpan = async () => {
+    if (!form) return;
     const v = (await form.validateFields()) as Partial<T>;
     const ok = await aksi(async () => {
       if (p.onSave) await p.onSave(v, editing);
       else {
+        // Nilai bawaan ikut disimpan: kolom tanpa isian di form (mis. status usulan) tidak ada di `v`.
         const id = editing?.id ?? (p.idFrom ? p.idFrom(v) : uid());
-        await store.set(`${p.col}/${id}`, { ...(editing ?? {}), ...v }, false);
+        await store.set(`${p.col}/${id}`, { ...(editing ?? p.defaults ?? {}), ...v }, false);
       }
       return true;
     }, 'Tersimpan');
@@ -140,7 +153,7 @@ export function CrudPage<T extends { id: string }>(p: Props<T>) {
         summary={p.summary ? () => p.summary!(rows) : undefined} />
       <Modal open={open} title={`${editing ? 'Ubah' : 'Tambah'} ${p.title}`} onCancel={() => setOpen(false)} onOk={simpan}
         okText="Simpan" cancelText="Batal" width={p.modalWidth ?? 640} destroyOnHidden>
-        <Form form={form} layout="vertical" preserve={false} initialValues={nilaiAwal}>
+        <FormIsian key={bukaKe} awal={nilaiAwal} onSiap={setForm}>
           {p.fields.filter((f) => f.form !== false).map((f) => (
             <Form.Item key={f.name} name={f.name as string} label={f.label} help={f.help}
               rules={f.required ? [{ required: true, message: `${f.label} wajib diisi` }] : undefined}
@@ -157,7 +170,7 @@ export function CrudPage<T extends { id: string }>(p: Props<T>) {
               )}
             </Form.Item>
           ))}
-        </Form>
+        </FormIsian>
       </Modal>
     </Card>
   );

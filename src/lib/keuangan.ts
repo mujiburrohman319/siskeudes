@@ -1,5 +1,5 @@
 // Logika keuangan murni (tanpa I/O) — mudah diuji.
-import { AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR, AKUN_SURPLUS, AKUN_SWADAYA, KD_SILPA, REK_ADD, REK_DANA_DESA, REK_SILTAP, SD_DANA_DESA, TA_PMK_82 } from './referensi';
+import { KEG_OPERASIONAL_BPD, AKUN_KAS, AKUN_PAJAK, AKUN_PANJAR, AKUN_SURPLUS, AKUN_SWADAYA, KD_SILPA, REK_ADD, REK_DANA_DESA, REK_SILTAP, SD_DANA_DESA, TA_PMK_82 } from './referensi';
 import type {
   JenisKas, JenisPajak, JurnalBaris, KelompokAnggaran, Ledger, Neraca, Penerimaan, Pengembalian, PenutupanKas, Posting,
   PaguIndikatif, RincianAnggaran, RkpKegiatan, SaldoAwal, SnapshotRincian, Spp, JalurAdd, PaguAddDesa, Perangkat,
@@ -763,6 +763,21 @@ export function peringatanAdd(o: { rincian: SnapshotRincian[]; ledger?: Ledger[]
     }
   }
   return out;
+}
+
+/**
+ * Batas belanja PP 16/2026 Pasal 121: paling banyak 30% belanja desa untuk penghasilan tetap, tunjangan, dan
+ * jaminan sosial kepala desa/perangkat/BPD (belanja pegawai 5.1) serta operasional BPD (kegiatan 1.1.06).
+ * Tidak memblokir posting: porsi 30% boleh terlampaui untuk program strategis nasional dengan persetujuan
+ * Bupati/Wali Kota (ayat 3), dan pengecualian hasil tanah bengkok (ayat 4) tidak dapat dikenali dari rekening.
+ */
+export function batasBelanja7030(rincian: Pick<SnapshotRincian, 'kelompok' | 'kdKeg' | 'kdRek' | 'nilai'>[]) {
+  const bel = rincian.filter((r) => r.kelompok === 'BELANJA');
+  const total = sum(bel, (r) => r.nilai);
+  const aparatur = sum(bel.filter((r) => r.kdRek.startsWith('5.1.') || r.kdKeg === KEG_OPERASIONAL_BPD), (r) => r.nilai);
+  // Dibandingkan dengan bilangan bulat supaya tepat 30% tidak dianggap lewat.
+  const lebih = aparatur * 10 > total * 3;
+  return { total, aparatur, lainnya: total - aparatur, persen: total ? (aparatur / total) * 100 : 0, maks: Math.floor((total * 3) / 10), lebih };
 }
 
 /**

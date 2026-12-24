@@ -124,14 +124,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return <C.Provider value={value}><AntApp>{children}</AntApp></C.Provider>;
 }
 
-/** Bungkus aksi async dengan notifikasi sukses/galat. */
+/** Aksi tanpa nilai balik (void) menghasilkan `true`, supaya pemanggil dapat membedakan sukses dari gagal. */
+type HasilAksi<T> = [T] extends [void] ? true : T;
+
+/** Bungkus aksi async dengan notifikasi sukses/galat. Hasil `undefined` hanya berarti gagal. */
 export function useAksi() {
   const { message, modal } = AntApp.useApp();
-  return useCallback(async <T,>(fn: () => Promise<T>, sukses?: string): Promise<T | undefined> => {
+  return useCallback(async <T,>(fn: () => Promise<T>, sukses?: string): Promise<HasilAksi<T> | undefined> => {
     try {
       const r = await fn();
       if (sukses) message.success(sukses);
-      return r;
+      return (r ?? true) as HasilAksi<T>;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes('\n')) modal.error({ title: 'Tidak dapat diproses', content: <div style={{ whiteSpace: 'pre-line' }}>{msg}</div> });
